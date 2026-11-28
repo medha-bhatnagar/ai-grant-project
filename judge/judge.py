@@ -833,7 +833,7 @@ class Judge:
             "Nothing is sent. Show the drafts and ask the user to approve. "
             'args: {"sender": "the signed-in user\'s name"}', self._draft_emails)
         tools["send_approved_emails"] = (
-            "send the drafts from draft_cv_emails through Outlook, ONLY after the user approved them in their "
+            "send the drafts from draft_cv_emails by email, ONLY after the user approved them in their "
             "latest message ('yes, send them'). args: {}", self._send_emails)
         instructions = (agents["judge"]["instructions"] + agents["judge"].get("guided_flow", [])
                         + agents["settings"].get("reply_style", []))
@@ -851,7 +851,7 @@ class Judge:
         shown = [{"to": f"{d['to_name']} <{d['to_email'] or 'NO ADDRESS ON FILE: will be skipped'}>",
                   "subject": d["subject"], "body": d["body"]} for d in drafts]
         return json.dumps({"drafts": shown, "test_mode": test, "next": (
-            "Show each draft (to, subject, and the message) and ask: 'Send these N emails from your Outlook? "
+            "Show each draft (to, subject, and the message) and ask: 'Send these N emails? "
             "Reply yes to send.' Nothing has been sent.")})
 
     def _send_emails(self, args):

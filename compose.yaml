@@ -33,6 +33,11 @@ services:
       MONGO_DB: ${MONGO_DB:-grants}                          # the Judge's own database; never grant_rag
       MONGO_URL: ${MONGO_URL:-}                              # optional: a database address with a password
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`, kept in .env
+      GMAIL_SENDER: ${GMAIL_SENDER:-}                        # Gmail sending for the chat's emails
+      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}                  # (see judge/mailer.py)
+      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      EMAIL_TEST_TO: ${EMAIL_TEST_TO:-}                      # demo: send every draft here instead
     volumes:
       - app_data:/app/data                    # sign-in sessions, collaboration documents and uploads
       - ./agents:/app/agents:ro               # add, remove or edit LLMs without rebuilding
