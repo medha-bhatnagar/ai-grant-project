@@ -218,3 +218,61 @@ def test_draft_edits_are_checked(pi1, monkeypatch):
     ok = pi1.put(f"/api/forms/templates/{template_id}", json={"fields": fields[:3], "title": "Shorter"})
     assert ok.status_code == 200
     assert pi1.get(f"/api/forms/templates/{template_id}").json()["title"] == "Shorter"
+
+
+def test_a_cut_off_model_answer_keeps_its_complete_items():
+    cut = '{"requirements": [{"category": "effort", "requirement": "a", "source_quote": "q1"}, {"category": "oth'
+    assert form_builder.salvage_list(cut, form_builder.REQUIREMENTS_SCHEMA) == {
+        "requirements": [{"category": "effort", "requirement": "a", "source_quote": "q1"}]}
+    assert form_builder.salvage_list("nonsense", form_builder.REQUIREMENTS_SCHEMA) is None
+
+
+def test_one_slow_part_doesnt_lose_the_rest(monkeypatch):
+    calls = []
+
+    def flaky(model_name, system, user, schema):
+        calls.append(user)
+        if len(calls) == 1:
+            raise form_builder.judge.LLMError("The local model took longer than 5 minutes on one part.")
+        return {"requirements": [{"category": "other", "requirement": "Applications are due soon", "source_quote": "Applications are due"}]}
+    monkeypatch.setattr(form_builder, "ask_json", flaky)
+    found = form_builder.extract_requirements({"II": "Award text.", "IV": "Applications are due soon."}, "m", lambda t: None)
+    assert len(calls) == 2 and len(found) == 1
+    monkeypatch.setattr(form_builder, "ask_json", lambda *a: (_ for _ in ()).throw(form_builder.judge.LLMError("down")))
+    with pytest.raises(form_builder.judge.LLMError):
+        form_builder.extract_requirements({"II": "x"}, "m", lambda t: None)
+
+
+def test_echoed_instructions_and_unrelated_document_quotes_are_dropped(monkeypatch):
+    replies = iter([{"requirements": [
+        {"category": "other", "requirement": "meetings and travel", "source_quote": "Applications are due"},
+        {"category": "other", "requirement": "Applications close in December", "source_quote": "Applications are due"}]}])
+    monkeypatch.setattr(form_builder, "ask_json", lambda *a: next(replies))
+    found = form_builder.extract_requirements({"IV": "Applications are due soon."}, "m", lambda t: None)
+    assert [f["requirement"] for f in found] == ["Applications close in December"]
+    text = "Human subjects research needs IRB approval. Applications are due soon."
+    reqs = [{"category": "other", "requirement": "x", "source_quote": q, "quote_found": True}
+            for q in ("Human subjects research needs IRB approval.", "Applications are due soon.")]
+    monkeypatch.setattr(form_builder, "ask_json", lambda *a: {"documents": [
+        {"doc_key": "letters", "source_quote": "Applications are due soon."},
+        {"doc_key": "human_subjects", "source_quote": "Human subjects research needs IRB approval."}]})
+    assert [d["doc_key"] for d in form_builder.map_documents(reqs, text, "m", lambda t: None)] == ["human_subjects"]
+
+
+def test_numbers_must_be_in_the_quote_and_later_sentences_fill_them_in(monkeypatch):
+    assert form_builder.number_in_quote(2000000, "Budgets are limited to $2M in direct costs per year")
+    assert form_builder.number_in_quote(20, "20% of the direct costs must be allocated")
+    assert not form_builder.number_in_quote(0, "The Project Manager is expected to devote a minimum of 4 person months")
+    text = ("The PD(s)/PI(s) must designate a dedicated Project Manager. "
+            "The Project Manager is expected to devote a minimum of 4 person months.")
+    reqs = [{"category": "personnel", "requirement": "x", "source_quote": q, "quote_found": True}
+            for q in ("The PD(s)/PI(s) must designate a dedicated Project Manager.",
+                      "The Project Manager is expected to devote a minimum of 4 person months.")]
+    monkeypatch.setattr(form_builder, "ask_json", lambda *a: {"rules": [
+        {"catalog_key": "project_manager", "params": {"min_person_months": 0}, "unclear": False,
+         "source_quote": "The PD(s)/PI(s) must designate a dedicated Project Manager."},
+        {"catalog_key": "project_manager", "params": {"min_person_months": 4}, "unclear": False,
+         "source_quote": "The Project Manager is expected to devote a minimum of 4 person months."}]})
+    rules = form_builder.map_rules(reqs, text, "m", lambda t: None)
+    assert len(rules) == 1 and rules[0]["params"] == {"min_person_months": 4}
+    assert "4 person months" in rules[0]["source_quote"]

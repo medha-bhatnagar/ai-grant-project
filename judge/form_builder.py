@@ -30,8 +30,11 @@ import doc_catalog
 import form_catalog as catalog
 import judge
 
-NUM_CTX = 16384          # tokens of working memory per call: one section of a NOFO fits
-CHUNK_CHARS = 24000      # longer sections are split, so nothing is cut off silently
+NUM_CTX = 16384          # tokens of working memory per call: one piece of a NOFO plus the answer fits
+CHUNK_CHARS = 10000      # longer sections are read in pieces: shorter calls, and nothing is cut off silently
+NUM_PREDICT = 3000       # the longest answer allowed (tokens): a small model can otherwise loop for many minutes
+CALL_TIMEOUT = 300       # seconds before one call is given up on
+MAP_BATCH = 25           # requirements per matching call: a small model skips things in a long list
 CATEGORIES = ("eligibility", "personnel", "budget", "required_documents", "formatting", "deadline", "other")
 SECTION_TITLES = {
     "I": r"(?:Notice of )?Funding Opportunity Description", "II": r"Award Information",
@@ -197,19 +200,49 @@ def ask_json(model_name, system, user, schema):
             raise judge.LLMError("The model didn't return valid JSON.")
         return result
     try:
-        response = httpx.post(f"{judge.setting('ollama_url')}/api/chat", timeout=900, json={
+        response = httpx.post(f"{judge.setting('ollama_url')}/api/chat", timeout=CALL_TIMEOUT, json={
             "model": model_name, "stream": False, "format": schema,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "options": {"temperature": 0, "num_ctx": NUM_CTX}})
+            "options": {"temperature": 0, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}})
+    except httpx.TimeoutException:
+        raise judge.LLMError(f"The local model took longer than {CALL_TIMEOUT // 60} minutes on one part.")
     except httpx.HTTPError as e:
         raise judge.LLMError(f"The local model isn't reachable ({e}). Is Ollama running?")
     if response.status_code == 404:
         raise judge.LLMError(f"Model '{model_name}' isn't downloaded on this machine. Run: ollama pull {model_name}")
     response.raise_for_status()
     try:
-        return json.loads(response.json()["message"]["content"])
+        content = response.json()["message"]["content"]
     except (KeyError, ValueError):
         raise judge.LLMError(f"Model '{model_name}' didn't return valid JSON.")
+    try:
+        return json.loads(content)
+    except ValueError:
+        salvaged = salvage_list(content, schema)   # cut off at NUM_PREDICT: keep the complete items
+        if salvaged is None:
+            raise judge.LLMError(f"Model '{model_name}' didn't return valid JSON.")
+        return salvaged
+
+
+def salvage_list(content, schema):
+    """An answer cut off part-way ({"rules": [{…}, {…}, {… ) → the complete items before the cut, or None.
+    Only for schemas whose answer is one list (all of ours)."""
+    keys = list((schema.get("properties") or {}).keys())
+    if len(keys) != 1:
+        return None
+    start = re.search(r'"%s"\s*:\s*\[' % re.escape(keys[0]), content)
+    if not start:
+        return None
+    decoder, pos, items = json.JSONDecoder(), start.end(), []
+    while True:
+        while pos < len(content) and content[pos] in " \t\r\n,":
+            pos += 1
+        try:
+            item, pos = decoder.raw_decode(content, pos)
+        except ValueError:
+            break
+        items.append(item)
+    return {keys[0]: items}
 
 
 REQUIREMENTS_SCHEMA = {"type": "object", "required": ["requirements"], "properties": {"requirements": {
@@ -228,9 +261,17 @@ EXTRACT_SYSTEM = (
     "that isn't in the text. Skip general background, review criteria and contact details.")
 
 
+ECHO = catalog.normalize(EXTRACT_SYSTEM)
+
+
+def batches(items, size=None):
+    size = size or MAP_BATCH
+    return [items[i:i + size] for i in range(0, len(items), size)] or [[]]
+
+
 def extract_requirements(sections, model_name, on_event=print):
     """Step A: requirements from sections II-IV, one model call per chunk. Quotes are checked here."""
-    found, seen = [], set()
+    found, seen, failed, calls = [], set(), [], 0
     for num in READ_SECTIONS:
         text = sections.get(num)
         if not text:
@@ -238,20 +279,28 @@ def extract_requirements(sections, model_name, on_event=print):
         label = "OTHER SENTENCES FROM THE ANNOUNCEMENT" if num == "extra" else f"SECTION {num} OF THE ANNOUNCEMENT"
         for part in chunks(text):
             on_event(f"form builder reads {label.lower()} ({len(part):,} characters, {model_name})")
-            reply = ask_json(model_name, EXTRACT_SYSTEM, f"{label}:\n{part}", REQUIREMENTS_SCHEMA)
+            calls += 1
+            try:
+                reply = ask_json(model_name, EXTRACT_SYSTEM, f"{label}:\n{part}", REQUIREMENTS_SCHEMA)
+            except judge.LLMError as e:   # one slow or garbled piece shouldn't lose the rest of the announcement
+                failed.append(str(e))
+                on_event(f"form builder skipped one part of {label.lower()}: {e}")
+                continue
             for item in reply.get("requirements") or []:
                 if not isinstance(item, dict):
                     continue
                 quote = str(item.get("source_quote", "")).strip()[:800]
                 req = str(item.get("requirement", "")).strip()[:400]
                 norm = catalog.normalize(quote)
-                if not req or norm in seen:
-                    continue
+                if not req or norm in seen or (len(req) >= 10 and catalog.normalize(req) in ECHO):
+                    continue    # empty, a repeat, or the model repeating our own instructions back
                 seen.add(norm)
                 found.append({"id": f"r{len(found) + 1}", "section": num,
                               "category": item.get("category") if item.get("category") in CATEGORIES else "other",
                               "requirement": req, "source_quote": quote,
                               "quote_found": catalog.quote_in(quote, text)})
+    if calls and len(failed) == calls:
+        raise judge.LLMError(failed[-1])
     return found
 
 
@@ -303,22 +352,55 @@ def clean_params(raw):
     return params, problems
 
 
+def number_in_quote(value, quote):
+    """Is this number really written in the quote? ($2,000,000 also as "$2M" or "2 million"; 20 as "20%")."""
+    if isinstance(value, bool):
+        return True
+    q = catalog.normalize(quote).replace(",", "")
+    whole = int(value) if float(value).is_integer() else value
+    forms = {f"{whole}"}
+    if isinstance(whole, int) and whole >= 1_000_000:
+        m = f"{whole / 1_000_000:g}"
+        forms |= {f"{m}m", f"{m} m", f"{m} million"}
+    return any(re.search(rf"(?<![\d.]){re.escape(f)}(?![\d])", q) for f in forms)
+
+
+def _checked_params(raw, quote):
+    """clean_params, then drop any number the quote doesn't state (the model fills unknown numbers with 0)."""
+    params, problems = clean_params(raw)
+    for name in [n for n, v in params.items() if n in PARAM_RANGES and not number_in_quote(v, quote)]:
+        del params[name]
+    return params, problems
+
+
 def map_rules(requirements, full_text, model_name, on_event=print):
     """Step B: requirements -> catalog rules. Code checks keys, quotes, numbers and duplicates."""
     usable = [r for r in requirements if r["quote_found"]]
     if not usable:
         return []
-    listing = "\n".join(f'{i + 1}. [{r["category"]}] {r["requirement"]} QUOTE: "{r["source_quote"]}"'
-                        for i, r in enumerate(usable))
     on_event(f"form builder matches {len(usable)} requirements to the form fields ({model_name})")
-    reply = ask_json(model_name, map_system(), "REQUIREMENTS:\n" + listing, RULES_SCHEMA)
-    rules, keys = [], set()
-    for item in reply.get("rules") or []:
+    items = []
+    for group in batches(usable):
+        listing = "\n".join(f'{i + 1}. [{r["category"]}] {r["requirement"]} QUOTE: "{r["source_quote"]}"'
+                            for i, r in enumerate(group))
+        items += ask_json(model_name, map_system(), "REQUIREMENTS:\n" + listing, RULES_SCHEMA).get("rules") or []
+    rules, keys = [], {}
+    for item in items:
         key = item.get("catalog_key") if isinstance(item, dict) else None
-        if key not in catalog.CATALOG or key in keys:
+        if key not in catalog.CATALOG:
             continue
         quote = str(item.get("source_quote", "")).strip()[:800]
-        params, problems = clean_params(item.get("params"))
+        if key in keys:   # the same field from another sentence: keep the numbers both quotes really state
+            if catalog.quote_in(quote, full_text):
+                extra, _ = _checked_params(item.get("params"), quote)
+                first = keys[key]
+                if len(extra) > len(first["params"]):   # this sentence says more: it becomes the rule's quote
+                    first["params"], extra = {**first["params"], **extra}, first["params"]
+                    first["source_quote"], first["quote_found"] = quote, True
+                for name, value in extra.items():
+                    first["params"].setdefault(name, value)
+            continue
+        params, problems = _checked_params(item.get("params"), quote)
         flags = list(problems)
         if not catalog.quote_in(quote, full_text):
             flags.append("the quote wasn't found in the announcement")
@@ -326,10 +408,11 @@ def map_rules(requirements, full_text, model_name, on_event=print):
             flags.append(str(item.get("note") or "the announcement is unclear here")[:200])
         if key == "direct_cost_cap" and "per_year" not in params:
             flags.append("it doesn't say whether the cap is per year or for the whole project")
-        keys.add(key)
-        rules.append({"catalog_key": key, "params": params, "source_quote": quote,
-                      "quote_found": catalog.quote_in(quote, full_text),
-                      "flag": "; ".join(flags) or None, "status": "pending"})
+        rule = {"catalog_key": key, "params": params, "source_quote": quote,
+                "quote_found": catalog.quote_in(quote, full_text),
+                "flag": "; ".join(flags) or None, "status": "pending"}
+        keys[key] = rule
+        rules.append(rule)
     return rules
 
 
@@ -345,22 +428,24 @@ def map_documents(requirements, full_text, model_name, on_event=print):
     usable = [r for r in requirements if r["quote_found"]]
     if not usable:
         return []
-    listing = "\n".join(f'{i + 1}. [{r["category"]}] {r["requirement"]} QUOTE: "{r["source_quote"]}"'
-                        for i, r in enumerate(usable))
     lines = "\n".join(f"- {k}: {doc_catalog.DOCS[k]['about']}" for k in doc_catalog.ANNOUNCEMENT_KEYS)
     on_event(f"form builder lists the documents the announcement asks for ({model_name})")
-    reply = ask_json(model_name, "You list which application documents an announcement's requirements ask for. "
-                     "Use only these document keys, one entry per document, with the requirement's quote copied "
-                     "exactly, and page_limit only if the quote states one. Leave out anything that isn't a "
-                     "document.\nDOCUMENTS:\n" + lines, "REQUIREMENTS:\n" + listing, DOCS_SCHEMA)
+    items = []
+    for group in batches(usable):
+        listing = "\n".join(f'{i + 1}. [{r["category"]}] {r["requirement"]} QUOTE: "{r["source_quote"]}"'
+                            for i, r in enumerate(group))
+        items += ask_json(model_name, "You list which application documents an announcement's requirements ask for. "
+                          "Use only these document keys, one entry per document, with the requirement's quote copied "
+                          "exactly, and page_limit only if the quote states one. Leave out anything that isn't a "
+                          "document.\nDOCUMENTS:\n" + lines, "REQUIREMENTS:\n" + listing, DOCS_SCHEMA).get("documents") or []
     out, seen = [], set()
-    for item in reply.get("documents") or []:
+    for item in items:
         key = item.get("doc_key") if isinstance(item, dict) else None
         if key not in doc_catalog.DOCS or key in seen:
             continue
         quote = str(item.get("source_quote", "")).strip()[:800]
-        if not catalog.quote_in(quote, full_text):
-            continue    # no proof in the announcement: not added
+        if not catalog.quote_in(quote, full_text) or not doc_catalog.matches(key, quote):
+            continue    # no proof in the announcement, or the sentence isn't about this document: not added
         seen.add(key)
         pages = item.get("page_limit")
         pages = int(pages) if isinstance(pages, (int, float)) and 0 < pages <= 100 and str(int(pages)) in quote else None
