@@ -5,7 +5,7 @@ agents/
   judge.json        the Judge: talks to the user and decides which LLM to ask
   settings.json     database address, reply style (emoji + short bullets)
   llms/             one file per LLM; the file name is the LLM's name
-    budget.json  compliance.json  database.json  formatting.json  past_grants.json
+    budget.json  compliance.json  database.json  form_builder.json  formatting.json  past_grants.json
     requirements.json  submission.json  writing.json
     _TEMPLATE.json  copy this to make a new one (files starting with _ are ignored)
 ```

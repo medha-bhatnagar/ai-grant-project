@@ -28,6 +28,9 @@ def chat(body: ChatIn, user=Depends(signed_in)):
     session = f"{user['login_id']}:{body.session_id}"[:200]
     who = f"signed in as {user['display_name']} ({'SPS staff' if user['role'] == 'sps' else 'investigator'})"
     context = f"{body.context}; {who}" if body.context else who   # so emails are signed by the right person
+    # The form tools act as this user, with the same permission checks as the My forms pages.
+    judge = judge_server.sessions.get(session) or judge_server.sessions.setdefault(session, judge_server.Judge())
+    judge.user = {k: user.get(k) for k in ("id", "login_id", "display_name", "email", "role", "session_application_id")}
     return judge_server.chat(judge_server.ChatIn(session_id=session, message=body.message, context=context))
 
 

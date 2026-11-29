@@ -215,3 +215,33 @@ Six files conflicted:
   Chat styles were added at the end of their `app.css`.
 - Tested: the team's 45 backend tests and our 24 AI tests pass. Browser: their new design with demo SPS
   sign-in; the assistant answered "3 of 5 CVs submitted" via cv_checker.
+
+## Step 12: My Forms and the Form Builder agent (branch `my-forms`)
+
+Details: `MY_FORMS.md`. New tables only; no existing table, route or page was removed or changed in behaviour.
+
+- **Pages:** a My forms tab for PIs, contributors and guests (General information form + one form per grant application, tagged with the announcement), Team forms for the application's PI, and a Forms tab plus a Form templates review queue for SPS.
+- **Form Builder agent** (`judge/form_builder.py`, `agents/llms/form_builder.json`): reads an announcement (PDF, HTML, Word or text) section by section with the **local** `llama3.1:8b`, checks every quote against the text in code, and may only choose questions from `judge/form_catalog.py`. Its drafts must be approved by the PI or SPS before anyone receives them.
+- **Chat:** "create the forms for SAMPLE-001" goes to the Form Builder; sending to the team is a two-step preview → yes, checked in code like the CV emails.
+- `people.json`: `login_id` links P001 and P005 to the demo sign-ins.
+- Tested: 74 backend tests and 29 Judge tests pass. Browser walk-through (PI, guest, SPS) with a stand-in for Ollama.
+- **Not tested yet:** the real `llama3.1:8b` on the VM. Try it with `python judge/form_builder.py <announcement file>`.
+- To undo: `git revert` this commit. The new tables stay in `app.db` but nothing reads them.
+
+## Step 13: real checklists, deadlines and Ready to submit (branch `my-forms`)
+
+Details: `MY_FORMS.md` ("Checklists and deadlines").
+
+- Reading an announcement now also makes each person's checklist (standard NIH documents straight away, plus the documents the announcement asks for) and the deadlines (sponsor date; SPS = 5 business days earlier; team = 7 days before SPS).
+- The **Requirements**, **Ready to submit** and **Deadlines** tabs show real data; the sample lists are gone. Items tick off on upload or form submission, or by hand. Ready to submit has a Preview button and a real Send to SPS for review.
+- `backend/collaboration.py`: saving a new document moved into `store_new_document()` (same behaviour) so checklist uploads use it too; every upload checks the checklist.
+- Tested: 83 backend tests (9 new) and 29 Judge tests pass; browser walk-through as PI.
+
+## Step 14: Applications tab and one shared team list (branch `my-forms`)
+
+Details: `MY_FORMS.md` ("Applications tab").
+
+- New **Applications** tab for PIs: start an application from its funding announcement (it gets its own number, SAMPLE-101 onward), see its dates, add and remove team members, send the team their questions. The "Team forms" section under My forms moved here.
+- The team list stays the grants database's `team` collection, shared with the chat and the Collaboration page. Adding uses Charlie's `add_team_member`; removing uses the new `remove_team_member` in `judge/judge.py` (not a chat tool; let Charlie know, since it is in his file).
+- On a machine without MongoDB the team can't be changed (the page says so); on the VM it works.
+- Tested: 88 backend tests (5 new) and 29 Judge tests pass; browser walk-through as PI with a stand-in team list.

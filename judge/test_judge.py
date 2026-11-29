@@ -254,3 +254,63 @@ def test_emails_are_sent_only_after_approval_in_a_later_message(monkeypatch):
 
 def test_judge_has_the_team_tools():
     assert {"find_person", "list_team", "add_team_member"} <= set(judge.Judge(on_event=lambda t: None).agent.tools)
+
+
+# ---------------------------------------------------------------- My Forms: Form Builder and sending forms
+
+def test_form_builder_runs_locally_and_has_its_tools():
+    spec = judge.load_agents()["specialists"]["form_builder"]
+    assert not spec["model"].startswith("claude")          # announcement work stays on the VM's Ollama
+    assert set(judge._named_tools(spec)) == {"draft_announcement_form", "form_status"}
+
+
+def test_announcement_sections_and_facts_are_read_without_a_model():
+    import form_builder
+    text = ("Table of Contents Section II. Award Information Section IV. Application and Submission Information "
+            "Funding Opportunity Title Big Centers (UM1) Activity Code UM1 Research ... RFA-HG-27-007 "
+            "Application Due Dates New December 14, 2026 ... Part 2. Full Text of Announcement "
+            "Section I. Notice of Funding Opportunity Description background. Section II. Award Information budgets are limited. "
+            "Section III. Eligibility Information anyone. Section IV. Application and Submission Information "
+            "Project Manager. See Section III. Eligibility Information for registrations. "
+            "Section V. Application Review Information scores.")
+    sections = form_builder.split_sections(text)
+    assert sections["II"].startswith("Section II. Award Information budgets")    # the body, not the table of contents
+    assert "Project Manager" in sections["IV"] and "registrations" in sections["IV"]   # a mention isn't a heading
+    assert "scores" not in sections["IV"] and sections["III"].endswith("anyone.")
+    assert form_builder.metadata(text) == {"opportunity_id": "RFA-HG-27-007", "title": "Big Centers (UM1)",
+                                           "mechanism": "UM1", "due_date": "2026-12-14", "agency": None}
+
+
+def test_quotes_are_checked_and_params_cleaned():
+    import form_builder
+    import form_catalog
+    assert form_catalog.quote_in("a minimum of 4 person months", "...devote a minimum\nof 4 person   months, based")
+    assert form_catalog.quote_in("eﬀort of 3 person months", "aggregate effort of 3 person months")   # PDF ligature
+    assert not form_catalog.quote_in("at least 5 person months", "at least 3 person months")
+    params, problems = form_builder.clean_params({"min_person_months": "4", "amount": -1, "evil": "x", "text": " Hi "})
+    assert params == {"min_person_months": 4, "text": "Hi"} and problems == ["amount=-1 is out of range"]
+
+
+def test_forms_are_sent_only_after_approval_in_a_later_message(monkeypatch):
+    import form_builder
+    sent = []
+    monkeypatch.setitem(form_builder.SERVICE, "preview", lambda user, app: {
+        "template_id": 7, "form": "RFA form", "status": "approved", "will_get_it": ["A", "B"]})
+    monkeypatch.setitem(form_builder.SERVICE, "send", lambda user, app, tid: sent.append((user["id"], app, tid)) or "SENT")
+    j = judge.Judge(on_event=lambda t: None)
+    j.user = {"id": 1, "role": "pi"}
+    j.message, j.turn = "send the forms for SAMPLE-001", 1
+    assert json.loads(j._preview_forms({"application_id": "SAMPLE-001"}))["template_id"] == 7
+    assert "hasn't seen" in j._send_forms({})                                   # same turn: refused
+    j.message, j.turn = "hmm, wait", 2
+    assert "isn't a clear approval" in j._send_forms({})
+    j.message, j.turn = "yes, send it", 3
+    assert j._send_forms({}) == "SENT" and sent == [(1, "SAMPLE-001", 7)]
+    assert "no form waiting" in j._send_forms({})                               # only once
+
+
+def test_form_tools_need_a_signed_in_user():
+    import form_builder
+    assert "signed-in" in form_builder.TOOLS["form_status"][1]({"application_id": "SAMPLE-001"})
+    j = judge.Judge(on_event=lambda t: None)
+    assert "signed-in" in j._preview_forms({"application_id": "SAMPLE-001"})

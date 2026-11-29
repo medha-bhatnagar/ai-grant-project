@@ -675,6 +675,30 @@ else {
     return f"Added {person['name']} to {request_id} as {role}. They now appear on the Collaboration page."
 
 
+def remove_team_member(request_id, person_id):
+    """Take one person off a request's team. Used by the web app's Applications page (not a chat tool),
+    so the chat, the Collaboration page and the Applications page keep sharing one team list."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", str(request_id)) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(person_id)):
+        return "ERROR: the request id or person id doesn't look right."
+    script = r"""
+const a = EJSON.parse(process.env.JUDGE_ARGS);
+const d = db.getSiblingDB(process.env.JUDGE_DB);
+print(d.team.deleteOne({request_id: a.request_id, person_id: a.person_id}).deletedCount);
+"""
+    try:
+        env = {**os.environ, "JUDGE_ARGS": json.dumps({"request_id": request_id, "person_id": person_id}),
+               "JUDGE_DB": write_db()}
+    except PermissionError as e:
+        return f"ERROR: {e}"
+    proc = subprocess.run([MONGOSH, setting("mongo_url"), "--quiet", "--norc", "--eval", script],
+                          capture_output=True, text=True, timeout=30, env=env)
+    if proc.returncode != 0:
+        return "ERROR: couldn't save: " + (proc.stderr or proc.stdout).strip()[-200:]
+    if proc.stdout.strip().endswith("0"):
+        return f"{person_id} isn't on the team for {request_id}."
+    return f"Removed {person_id} from {request_id}."
+
+
 TEAM_TOOLS = {
     "find_person": ('look up people in the people file by name, email or department, to get their details and '
                     'id. args: {"query": str}', lambda args: find_person(args.get("query", ""))),
@@ -806,7 +830,15 @@ NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
                    lambda args: fill_budget_form(args.get("spreadsheet", "")))}
 
 
+def _load_form_tools():
+    """The Form Builder's chat tools live in form_builder.py (it imports this file, so it's loaded late)."""
+    if "draft_announcement_form" not in NAMED_TOOLS:
+        import form_builder
+        NAMED_TOOLS.update(form_builder.TOOLS)
+
+
 def _named_tools(spec):
+    _load_form_tools()
     unknown = [t for t in spec.get("tools", []) if t not in NAMED_TOOLS]
     if unknown:
         raise SystemExit(f"Unknown tool name(s) {unknown} in an agent file. Known tools: {sorted(NAMED_TOOLS)}")
@@ -835,6 +867,14 @@ class Judge:
         tools["send_approved_emails"] = (
             "send the drafts from draft_cv_emails by email, ONLY after the user approved them in their "
             "latest message ('yes, send them'). args: {}", self._send_emails)
+        # Forms: the same two steps. preview shows who would get the form; send needs a yes in a LATER message.
+        self.user, self.pending_forms = None, None   # the signed-in user (set by the web app)
+        tools["preview_forms_to_send"] = (
+            "show which approved or draft information form would be sent to which people on an application's "
+            "team, and hold it for approval. Nothing is sent. args: {\"application_id\": str}", self._preview_forms)
+        tools["send_forms_to_team"] = (
+            "send the form from preview_forms_to_send to the team, ONLY after the user approved it in their "
+            "latest message ('yes, send it'). args: {}", self._send_forms)
         instructions = (agents["judge"]["instructions"] + agents["judge"].get("guided_flow", [])
                         + agents["settings"].get("reply_style", []))
         self.agent = Agent("judge", agents["judge"]["model"], instructions, tools, self._event)
@@ -877,10 +917,49 @@ class Judge:
         self.pending = None
         return "\n".join(results)
 
+    def _preview_forms(self, args):
+        import form_builder
+        self.pending_forms = None
+        if not self.user or "preview" not in form_builder.SERVICE:
+            return "ERROR: forms can only be sent by a signed-in user in the web app."
+        application_id = str(args.get("application_id", ""))
+        try:
+            plan = form_builder.SERVICE["preview"](self.user, application_id)
+        except Exception as e:
+            return f"ERROR: {getattr(e, 'detail', None) or e}"
+        if isinstance(plan, str):
+            return plan
+        self.pending_forms = {"turn": self.turn, "application_id": application_id, "template_id": plan["template_id"]}
+        return json.dumps({**plan, "next": (
+            "Show the form's title, whether it's still a draft (sending approves it), who will get it and who "
+            "needs an invitation first, then ask: 'Send this form to N people? Reply yes to send.' "
+            "Nothing has been sent.")})
+
+    def _send_forms(self, args):
+        """The approval check is here in code, so the AI can't send forms without the user's yes."""
+        import form_builder
+        words = user_words(self.message)
+        if not self.pending_forms:
+            return "ERROR: there's no form waiting to be sent. Call preview_forms_to_send and show it first."
+        if self.pending_forms["turn"] >= self.turn:
+            return "ERROR: the user hasn't seen the preview yet. Show it and ask for approval; don't send."
+        if not APPROVE.search(words) or REFUSE.search(words):
+            return f"ERROR: the user's message ({words[:80]!r}) isn't a clear approval. Ask them to reply 'yes, send'."
+        pending, self.pending_forms = self.pending_forms, None
+        try:
+            return form_builder.SERVICE["send"](self.user, pending["application_id"], pending["template_id"])
+        except Exception as e:
+            return f"ERROR: {getattr(e, 'detail', None) or e}"
+
     def reply(self, message):
+        import form_builder
         self.message = message
         self.turn += 1
-        return self.agent.ask(message)
+        token = form_builder.CURRENT_USER.set(self.user)   # chat tools act as the signed-in user
+        try:
+            return self.agent.ask(message)
+        finally:
+            form_builder.CURRENT_USER.reset(token)
 
 
 # ============================================================================ adding a document
