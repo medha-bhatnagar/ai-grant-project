@@ -29,10 +29,34 @@ TEAM_DAYS_BEFORE_SPS = 7   # team members' items are due this many days before t
 
 # ============================================================================ dates
 
+def _nth_weekday(year, month, weekday, n):
+    """n-th weekday (Mon=0) of a month; n=-1 for the last one."""
+    if n > 0:
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def _observed(day):
+    """A holiday on Saturday is observed on Friday, on Sunday on Monday."""
+    return day - timedelta(days=1) if day.weekday() == 5 else day + timedelta(days=1) if day.weekday() == 6 else day
+
+
+def holidays(year):
+    """US federal holidays (as observed). The office is closed, so they don't count as business days."""
+    return {_observed(date(year, 1, 1)), _nth_weekday(year, 1, 0, 3), _nth_weekday(year, 2, 0, 3),
+            _nth_weekday(year, 5, 0, -1), _observed(date(year, 6, 19)), _observed(date(year, 7, 4)),
+            _nth_weekday(year, 9, 0, 1), _nth_weekday(year, 10, 0, 2), _observed(date(year, 11, 11)),
+            _nth_weekday(year, 11, 3, 4), _observed(date(year, 12, 25)),
+            _observed(date(year + 1, 1, 1))}   # next New Year's Day can be observed on Dec 31
+
+
 def business_days_before(day, n):
+    """n business days before day: weekends and US federal holidays are skipped."""
     while n > 0:
         day -= timedelta(days=1)
-        if day.weekday() < 5:
+        if day.weekday() < 5 and day not in holidays(day.year):
             n -= 1
     return day
 

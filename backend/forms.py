@@ -565,7 +565,9 @@ def run_form_builder(run_id, user, application_id, filename, data, opportunity_i
     except form_builder.FormBuilderError as e:
         _finish_run(run_id, "failed", error=str(e))
         return None
-    opportunity_id = opportunity_id or read[2].get("opportunity_id") or "UNKNOWN"
+    # no number found in the text: the file's own name (e.g. "PAR-25-123.pdf") rather than a placeholder
+    opportunity_id = (opportunity_id or read[2].get("opportunity_id")
+                      or re.sub(r"[^A-Za-z0-9-]+", "-", Path(filename).stem).strip("-")[:60] or "Announcement")
     with db.db() as con:
         build_checklist(con, user, application_id, opportunity_id, read[2])
     try:

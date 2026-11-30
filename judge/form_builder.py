@@ -158,9 +158,12 @@ def extra_sentences(text, sections, limit=12000):
 
 def metadata(text):
     """Facts read with plain patterns (no model): number, title, activity code, due date, agency."""
-    found = (re.search(r"Funding Opportunity Number[^A-Z]{0,20}((?:RFA|PAR|PAS|PA|OTA)-[A-Z]{2}-\d{2}-\d{3})", text)
-             or re.search(r"\b((?:RFA|PAR|PAS|PA|OTA)-[A-Z]{2}-\d{2}-\d{3})\b", text))
-    title = re.search(r"Funding Opportunity Title\s+(.{10,250}?)\s+Activity Code", text, re.S)
+    number = r"((?:RFA|PAR|PAS|PA|OTA|NOT)-(?:[A-Z]{2}-)?\d{2}-\d{3})"   # RFA-HG-27-007, PAR-25-123, PA-25-301
+    found = (re.search(r"(?:Funding Opportunity|Notice) Number[^A-Z]{0,20}" + number, text)
+             or re.search(r"\b" + number + r"\b", text))
+    title = (re.search(r"(?:Notice of )?Funding Opportunity Title\s*:?\s+(.{10,250}?)\s+(?:Activity Code|Announcement Type|"
+                       r"Related Notices|Assistance Listing|Funding Opportunity Number)", text, re.S)
+             or re.search(r"(?:Notice of )?Funding Opportunity Title\s*:?\s+([^\n]{10,250})", text))
     code = re.search(r"Activity Code\s+([A-Z][A-Z0-9]{1,3})\b", text)
     due = re.search(r"(?:Application Due Dates?|Due Date)[^A-Za-z0-9]*.{0,400}?((?:January|February|March|April|May|"
                     r"June|July|August|September|October|November|December) \d{1,2}, \d{4})", text, re.S)
@@ -173,8 +176,23 @@ def metadata(text):
             pass
     return {"opportunity_id": found.group(1) if found else None,
             "title": re.sub(r"\s+", " ", title.group(1)).strip() if title else None,
-            "mechanism": code.group(1) if code else None, "due_date": due_iso,
+            "mechanism": code.group(1) if code else None, "due_date": due_iso, "project_years": project_years(text),
             "agency": "NIH" if re.search(r"National Institutes of Health|\bNIH\b", text) else None}
+
+
+def project_years(text):
+    """The longest project period the announcement allows, in years (12 months -> 1), or None.
+    Read with a plain pattern, so the effort questions ask for the right number of years."""
+    words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+             "ten": 10, "twelve": 12, "eighteen": 18, "twenty-four": 24, "thirty-six": 36}
+    found = re.search(r"(?:maximum |total )?project period[^.]{0,80}?\b(\d{1,2}|" + "|".join(words) +
+                      r")[\s-]*(years?|months?)\b", text, re.I)
+    if not found:
+        return None
+    n, unit = found.group(1).lower(), found.group(2).lower()
+    n = int(n) if n.isdigit() else words[n]
+    years = -(-n // 12) if unit.startswith("month") else n
+    return years if 1 <= years <= 10 else None
 
 
 def chunks(text, size=CHUNK_CHARS):
@@ -472,6 +490,13 @@ def build_from_file(filename, data, on_event=print, model_name=None, read=None):
     requirements = extract_requirements(sections, model_name, on_event)
     rules = map_rules(requirements, text, model_name, on_event)
     documents = map_documents(requirements, text, model_name, on_event)
+    if meta.get("project_years"):   # the project period read from the text sets how many years of effort to ask for
+        for rule in rules:
+            if rule["catalog_key"] == "person_months":
+                rule["params"]["years"] = meta["project_years"]
+        if not any(r["catalog_key"] == "person_months" and r["quote_found"] for r in rules):
+            rules.append({"catalog_key": "person_months", "params": {"years": meta["project_years"]},
+                          "source_quote": "", "quote_found": True, "flag": None, "status": "pending"})
     fields = catalog.build_fields([r for r in rules if r["quote_found"]])
     return {"meta": meta, "model": model_name, "sections": {k: v for k, v in sections.items() if k in READ_SECTIONS},
             "requirements": requirements, "rules": rules, "documents": documents, "fields": fields}

@@ -131,3 +131,12 @@ def test_model_failure_still_makes_the_standard_checklist(pi1, monkeypatch):
     run = pi1.get(f"/api/forms/agent/runs/{r.json()['agent_run_id']}").json()
     assert run["status"] == "failed" and "still made" in run["error"]
     assert any(i["doc_key"] == "specific_aims" for i in items(pi1))
+
+
+def test_sps_deadline_skips_federal_holidays():
+    from backend.checklist import business_days_before, holidays
+    from datetime import date
+    assert date(2027, 1, 18) in holidays(2027)                                         # MLK Day
+    assert business_days_before(date(2027, 1, 22), 5) == date(2027, 1, 14)              # skips MLK Day
+    assert business_days_before(date(2026, 12, 14), 5) == date(2026, 12, 7)             # no holiday in between
+    assert business_days_before(date(2026, 11, 30), 5) == date(2026, 11, 20)            # skips Thanksgiving

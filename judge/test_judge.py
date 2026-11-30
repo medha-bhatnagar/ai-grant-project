@@ -278,7 +278,8 @@ def test_announcement_sections_and_facts_are_read_without_a_model():
     assert "Project Manager" in sections["IV"] and "registrations" in sections["IV"]   # a mention isn't a heading
     assert "scores" not in sections["IV"] and sections["III"].endswith("anyone.")
     assert form_builder.metadata(text) == {"opportunity_id": "RFA-HG-27-007", "title": "Big Centers (UM1)",
-                                           "mechanism": "UM1", "due_date": "2026-12-14", "agency": None}
+                                           "mechanism": "UM1", "due_date": "2026-12-14", "agency": None,
+                                           "project_years": None}
 
 
 def test_quotes_are_checked_and_params_cleaned():

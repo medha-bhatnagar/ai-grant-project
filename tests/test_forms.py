@@ -276,3 +276,14 @@ def test_numbers_must_be_in_the_quote_and_later_sentences_fill_them_in(monkeypat
     rules = form_builder.map_rules(reqs, text, "m", lambda t: None)
     assert len(rules) == 1 and rules[0]["params"] == {"min_person_months": 4}
     assert "4 person months" in rules[0]["source_quote"]
+
+
+def test_announcement_number_title_and_project_period_are_read():
+    m = form_builder.metadata("Notice Number: PAR-25-123\nFunding Opportunity Title Pilot Studies in Genomics\n"
+                              "Activity Code R21 ... The maximum project period is 12 months.")
+    assert m["opportunity_id"] == "PAR-25-123" and m["title"] == "Pilot Studies in Genomics"
+    assert m["project_years"] == 1
+    assert form_builder.project_years("The scope of the proposed project should determine the project period. "
+                                      "The maximum project period is 5 years.") == 5
+    assert form_builder.project_years("Award Project Period\nThe maximum project period is five years.") == 5
+    assert form_builder.project_years("no period stated") is None

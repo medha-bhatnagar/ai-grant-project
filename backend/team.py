@@ -169,7 +169,8 @@ async def start_application(background: BackgroundTasks, file: UploadFile = File
     except form_builder.FormBuilderError as e:
         raise HTTPException(422, str(e))
     opportunity_id = meta.get("opportunity_id")
-    name = (title or "").strip()[:200] or _clean_title(meta.get("title"), opportunity_id)
+    name = (title or "").strip()[:200] or _clean_title(meta.get("title"), opportunity_id or
+                                                       re.sub(r"[_\s]+", " ", (file.filename or "").rsplit(".", 1)[0]).strip())
     with db.db() as con:
         application_id = _next_id(con)
         now = _now()
