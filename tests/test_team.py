@@ -152,3 +152,27 @@ def test_a_test_application_can_be_deleted(pi1, capsys, monkeypatch):
     assert pi1.get(f"/api/forms/applications/{app}/page").status_code == 404
     assert app not in {a["id"] for a in pi1.get("/api/forms/my-applications").json()}
     assert d.main(["SAMPLE-001", "--yes"]) == 1                                            # seeded demo data stays
+
+
+def test_archive_hides_restore_brings_back_and_delete_needs_archive_and_name(pi1, pi2, monkeypatch):
+    from backend import delete_application as d
+    monkeypatch.setattr(d, "remove_team_list", lambda app: "skipped in tests")
+    out = start(pi1)
+    app, title = out["application_id"], out["title"]
+    pi1.post(f"/api/forms/applications/{app}/team", json={"person_id": "P005", "role": "Co-Investigator"})
+    assert pi2.post(f"/api/forms/applications/{app}/archive").status_code == 403          # only the owner
+    assert pi1.post(f"/api/forms/applications/{app}/delete", json={"confirm_title": title}).status_code == 409
+    assert pi1.post(f"/api/forms/applications/{app}/archive").status_code == 200
+    gone = lambda client, path: all(app != (x.get("application_id") or x.get("id")) for x in client.get(path).json())
+    for path in ("/api/forms/my-applications", "/api/checklist/mine", "/api/checklist/deadlines",
+                 "/api/collaboration/applications"):
+        assert gone(pi1, path), path
+    assert gone(pi2, "/api/forms/my-applications") and gone(pi2, "/api/checklist/mine")
+    assert [a["id"] for a in pi1.get("/api/forms/archived-applications").json()] == [app]
+    assert pi1.post(f"/api/forms/applications/{app}/restore").status_code == 200
+    assert not gone(pi1, "/api/forms/my-applications")
+    pi1.post(f"/api/forms/applications/{app}/archive")
+    assert pi1.post(f"/api/forms/applications/{app}/delete", json={"confirm_title": "wrong"}).status_code == 422
+    assert pi1.post(f"/api/forms/applications/{app}/delete", json={"confirm_title": title}).status_code == 200
+    assert pi1.get(f"/api/forms/applications/{app}/page").status_code == 404
+    assert pi1.get("/api/forms/archived-applications").json() == []

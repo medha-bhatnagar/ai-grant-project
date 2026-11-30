@@ -474,7 +474,8 @@ def applications(user=Depends(current_user)):
     with db.db() as con:
         base = """SELECT a.*, u.display_name AS owner_name, u.login_id AS owner_login_id,
                          (SELECT COUNT(*) FROM documents d WHERE d.application_id=a.id) AS document_count
-                  FROM applications a JOIN users u ON u.id=a.owner_user_id"""
+                  FROM applications a JOIN users u ON u.id=a.owner_user_id
+                  JOIN (SELECT id AS live_id FROM applications WHERE id NOT IN (SELECT application_id FROM application_archive)) live ON live.live_id=a.id"""
         if user["role"] == "guest":
             rows = con.execute(
                 base + " WHERE a.id=? ORDER BY a.updated_at DESC",

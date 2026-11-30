@@ -252,7 +252,7 @@ ORDER = " ORDER BY ri.application_id, ri.status='Done', ri.due_at IS NULL, ri.du
 @router.get("/mine")
 def mine(user=Depends(current_user)):
     """My own checklist items, in every application I'm on (guests: only their application)."""
-    sql, params = ITEM_SQL + " WHERE ri.user_id=?", [user["id"]]
+    sql, params = ITEM_SQL + " WHERE ri.user_id=? AND ri.application_id NOT IN (SELECT application_id FROM application_archive)", [user["id"]]
     if user["role"] == "guest":
         sql += " AND ri.application_id=?"
         params.append(user.get("session_application_id"))
@@ -340,7 +340,8 @@ def deadlines(user=Depends(current_user)):
                            (user["id"], guest_app) if guest_app else (user["id"],)).fetchall()
         out += [{"date": r["due_at"], "kind": "frm", "application_id": r["application_id"], "title": f"Form: {r['title']}"}
                 for r in rows]
-    return sorted(out, key=lambda x: x["date"])
+        archived = {r[0] for r in con.execute("SELECT application_id FROM application_archive")}
+    return sorted((o for o in out if o["application_id"] not in archived), key=lambda x: x["date"])
 
 
 @router.post("/applications/{application_id}/send-to-sps")

@@ -341,3 +341,9 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--ink);vertical-ali
 button.link{background:none;border:0;padding:0;font:inherit;color:var(--ink);text-decoration:underline;cursor:pointer}
 @media (max-width:760px){.app-list li{grid-template-columns:1fr 1fr}.app-list li .app-name{grid-column:1/-1}}
 .field>span.sm.mut{font-weight:400;color:var(--graphite)}
+.archive-sec{margin:var(--s6) 0 0;padding-top:var(--s5);border-top:1px solid var(--rule)}
+.archive-sec p{max-width:62ch}
+.archived{margin-top:var(--s6)}
+.archived summary{cursor:pointer;font-weight:700;color:var(--ink);min-height:44px;display:flex;align-items:center}
+.app-list li.arch-row{grid-template-columns:minmax(0,1fr) auto}
+.del-confirm{grid-column:1/-1;background:var(--tint);border-radius:var(--r-control);padding:var(--s4)}

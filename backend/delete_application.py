@@ -6,6 +6,7 @@
 Only applications made from the Applications tab (SAMPLE-101 and up) can be deleted, so the seeded demo
 applications stay. Removes its rows from every table, its uploaded files, and its team list in the grants
 database (only the test copy's own database: the Judge's write guard refuses team databases).
+In the app, the owner does the same with Archive, then "Delete for good" (see backend/team.py).
 """
 import os
 import re
@@ -39,6 +40,7 @@ def plan(con, application_id):
         ("sessions", "DELETE FROM sessions WHERE application_id=?", a),
         ("document_versions", f"DELETE FROM document_versions WHERE document_id IN ({docs})", a),
         ("documents", "DELETE FROM documents WHERE application_id=?", a),
+        ("application_archive", "DELETE FROM application_archive WHERE application_id=?", a),
         ("applications", "DELETE FROM applications WHERE id=?", a),
     ]
 
@@ -84,26 +86,33 @@ def main(argv):
             print(f"No application {application_id}.")
             return 1
         print(f"{application_id}: {app['title']}")
-        files = [r["storage_key"] for r in con.execute(
-            "SELECT storage_key FROM document_versions WHERE document_id IN "
-            "(SELECT id FROM documents WHERE application_id=?)", (application_id,))]
         for table, sql, params in plan(con, application_id):
             n = con.execute(count_sql(sql), params).fetchone()[0]
             if n:
                 print(f"  {table}: {n} row(s)")
-        print(f"  uploaded files: {len(files)}")
         if not really:
             print("Nothing deleted. Run again with --yes to delete all of the above.")
             return 0
-        for table, sql, params in plan(con, application_id):
+    print(f"Deleted {application_id}.")
+    print(delete_everything(application_id))
+    return 0
+
+
+def delete_everything(application_id):
+    """Delete the application, its rows in every table, its uploaded files and its grants-database team list.
+    Used by this command and by the app's "Delete for good" (archived applications only). Returns a note
+    on the grants database."""
+    with db.db() as con:
+        files = [r["storage_key"] for r in con.execute(
+            "SELECT storage_key FROM document_versions WHERE document_id IN "
+            "(SELECT id FROM documents WHERE application_id=?)", (application_id,))]
+        for _table, sql, params in plan(con, application_id):
             con.execute(sql, params)
     for key in files:
         path = Path(config.STORAGE_DIR) / key
         if path.is_file():
             path.unlink()
-    print(f"Deleted {application_id}.")
-    print(remove_team_list(application_id))
-    return 0
+    return remove_team_list(application_id)
 
 
 if __name__ == "__main__":

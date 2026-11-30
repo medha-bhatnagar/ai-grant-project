@@ -131,7 +131,8 @@ def my_applications(user=Depends(current_user)):
     """The Applications tab: each application with its SPS date and how many of the team have answered."""
     _investigator(user)
     with db.db() as con:
-        rows = con.execute("SELECT * FROM applications WHERE owner_user_id=? ORDER BY updated_at DESC",
+        rows = con.execute("SELECT * FROM applications WHERE owner_user_id=? AND id NOT IN "
+                           "(SELECT application_id FROM application_archive) ORDER BY updated_at DESC",
                            (user["id"],)).fetchall()
         out = []
         for app in rows:
@@ -142,7 +143,8 @@ def my_applications(user=Depends(current_user)):
                         "reading": bool(page["run"] and page["run"]["status"] == "running")})
         # applications someone else owns where I have something to do (checklist items or forms)
         others = con.execute("""SELECT a.*, u.display_name AS owner_name FROM applications a JOIN users u ON u.id=a.owner_user_id
-                                WHERE a.owner_user_id<>? AND a.id IN (
+                                WHERE a.owner_user_id<>? AND a.id NOT IN (SELECT application_id FROM application_archive)
+                                AND a.id IN (
                                   SELECT application_id FROM requirement_items WHERE user_id=?
                                   UNION SELECT application_id FROM form_assignments WHERE user_id=? AND application_id IS NOT NULL)
                                 ORDER BY a.updated_at DESC""", (user["id"],) * 3).fetchall()
@@ -166,6 +168,66 @@ def application_page(application_id: str, user=Depends(current_user)):
     with db.db() as con:
         app = forms._app_for_manager(con, user, application_id)
         return _page(con, user, app)
+
+
+# ============================================================================ archive, restore, delete for good
+
+def _own(con, user, application_id):
+    """Only the application's owner may archive, restore or delete it (not SPS, not team members)."""
+    app = con.execute("SELECT * FROM applications WHERE id=?", (application_id,)).fetchone()
+    if not app:
+        raise HTTPException(404, "Application not found")
+    if app["owner_user_id"] != user["id"]:
+        raise HTTPException(403, "Only the person who owns this application can do that")
+    return app
+
+
+def _archived(con, application_id):
+    return con.execute("SELECT 1 FROM application_archive WHERE application_id=?", (application_id,)).fetchone()
+
+
+@router.get("/archived-applications")
+def archived_applications(user=Depends(current_user)):
+    _investigator(user)
+    with db.db() as con:
+        return [dict(r) for r in con.execute(
+            """SELECT a.id, a.title, x.archived_at FROM application_archive x JOIN applications a ON a.id=x.application_id
+               WHERE a.owner_user_id=? ORDER BY x.archived_at DESC""", (user["id"],))]
+
+
+@router.post("/applications/{application_id}/archive")
+def archive(application_id: str, user=Depends(current_user)):
+    """Hide the application from every list, checklist, form list and calendar. Everything is kept."""
+    with db.db() as con:
+        _own(con, user, application_id)
+        con.execute("INSERT OR IGNORE INTO application_archive(application_id,archived_by,archived_at) VALUES(?,?,?)",
+                    (application_id, user["id"], _now()))
+        _activity(con, user["id"], application_id, None, "application_archived", {})
+    return {"ok": True}
+
+
+@router.post("/applications/{application_id}/restore")
+def restore(application_id: str, user=Depends(current_user)):
+    with db.db() as con:
+        _own(con, user, application_id)
+        con.execute("DELETE FROM application_archive WHERE application_id=?", (application_id,))
+        _activity(con, user["id"], application_id, None, "application_restored", {})
+    return {"ok": True}
+
+
+@router.post("/applications/{application_id}/delete")
+def delete_for_good(application_id: str, body: dict = Body(...), user=Depends(current_user)):
+    """Delete an archived application and everything in it. The owner types its name to confirm."""
+    from .delete_application import delete_everything
+    with db.db() as con:
+        app = _own(con, user, application_id)
+        if not _archived(con, application_id):
+            raise HTTPException(409, "Archive the application first. Only archived applications can be deleted.")
+        if str(body.get("confirm_title", "")).strip() != app["title"].strip():
+            raise HTTPException(422, "Type the application's name exactly as shown to delete it.")
+    note = delete_everything(application_id)
+    print(f"deleted {application_id} for {user['login_id']}: {note}", flush=True)
+    return {"ok": True}
 
 
 # ============================================================================ starting a new application

@@ -826,10 +826,33 @@ async function renderApps(root){
       <div><span class="sm mut">Due to SPS</span><br><strong${soon(a.dates.sps_internal)?' class="due-soon"':''}>${a.dates.sps_internal?esc(dateOnly(a.dates.sps_internal)):'Not set yet'}</strong></div>
       <div><span class="sm mut">Team</span><br><strong${team(a)==='Add your team'?' class="due-soon"':''}>${esc(team(a))}</strong></div>
       <button class="btn" type="button" data-open-app="${esc(a.id)}">Open<span class="sr-only"> ${esc(a.title)}</span></button></li>`).join('')}</ul>`
-      :'<p class="card mut">No applications of your own yet. Start one from the funding announcement you are applying to.</p>'}${helping}`;
+      :'<p class="card mut">No applications of your own yet. Start one from the funding announcement you are applying to.</p>'}${helping}<div id="archived-apps"></div>`;
   $('[data-new-app]',root).onclick=()=>{appsView.mode='new';renderApps(root)};
   $$('[data-go-req]',root).forEach(b=>b.onclick=()=>{pi.tab='req';drawPI()});
+  renderArchived($('#archived-apps',root),()=>renderApps(root));
   $$('[data-open-app]',root).forEach(b=>b.onclick=()=>{appsView.mode='app';appsView.id=b.dataset.openApp;renderApps(root)});
+}
+
+async function renderArchived(box,refresh){
+  let list;try{list=await api('/api/forms/archived-applications')}catch(e){return}
+  if(!list.length){box.innerHTML='';return}
+  box.innerHTML=`<details class="archived"><summary>Archived applications (${list.length})</summary>
+    <p class="sm mut">Hidden from every list, checklist and calendar. Restore one to bring it back, or delete it for good.</p>
+    <ul class="app-list">${list.map(a=>`<li class="arch-row"><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.id)}, archived ${esc(dateOnly(a.archived_at.slice(0,10)))}</span></div>
+      <span class="send"><button class="btn" type="button" data-restore="${esc(a.id)}">Restore</button><button class="btn danger" type="button" data-del-open="${esc(a.id)}" aria-expanded="false">Delete for good</button></span>
+      <form class="del-confirm" data-del-form="${esc(a.id)}" hidden novalidate><p class="sm"><strong>This can't be undone.</strong> It deletes the application, the team's forms and answers, the checklist, its documents and uploaded files, and its team list.</p>
+        <label class="field"><span>Type the application's name to confirm</span><span class="sm mut">${esc(a.title)}</span><input class="inp" autocomplete="off" data-del-name></label>
+        <div class="send"><button class="btn danger" type="submit">Delete for good</button><button class="btn" type="button" data-del-cancel>Cancel</button></div><p class="sm" role="status"></p></form></li>`).join('')}</ul></details>`;
+  $$('[data-restore]',box).forEach(b=>b.onclick=async()=>{b.disabled=true;
+    try{await api(`/api/forms/applications/${encodeURIComponent(b.dataset.restore)}/restore`,{method:'POST'});toast('Application restored');loadChecklist();loadDeadlines();refresh()}catch(e){toast(e.message);b.disabled=false}});
+  $$('[data-del-open]',box).forEach(b=>b.onclick=()=>{const f=$(`[data-del-form="${b.dataset.delOpen}"]`,box);f.hidden=!f.hidden;b.setAttribute('aria-expanded',String(!f.hidden));if(!f.hidden)$('[data-del-name]',f).focus()});
+  $$('[data-del-cancel]',box).forEach(b=>b.onclick=()=>{const f=b.closest('form');f.hidden=true;$(`[data-del-open="${f.dataset.delForm}"]`,box).setAttribute('aria-expanded','false')});
+  $$('[data-del-form]',box).forEach(f=>f.onsubmit=async e=>{e.preventDefault();const st=$('[role=status]',f),go=$('button[type=submit]',f);
+    const name=$('[data-del-name]',f).value.trim();
+    if(!name){st.innerHTML='<span class="err">Type the name first.</span>';return}
+    go.disabled=true;
+    try{await sendJSON(`/api/forms/applications/${encodeURIComponent(f.dataset.delForm)}/delete`,'POST',{confirm_title:name});toast('Application deleted');refresh()}
+    catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`;go.disabled=false}});
 }
 
 function renderNewApp(root){
@@ -870,7 +893,7 @@ async function renderAppPage(root,id,ready){
   const names=waiting.map(t=>t.name);
   const status=t=>{const s=TEAM_STATUS[t.status]||[t.status,''];return `<span class="tag" data-status="${s[1]}">${esc(s[0])}</span>`};
   root.innerHTML=`<button class="btn" type="button" data-form-back>← Your applications</button>
-    <h2 class="app-h">${esc(a.title)}</h2><p class="mut">${a.opportunity_id?'Applying to '+esc(a.opportunity_id):'No funding announcement added yet'}</p>
+    <h2 class="app-h">${esc(a.title)}</h2><p class="mut">${a.opportunity_id?'Applying to '+esc(a.opportunity_id):reading?'Reading the funding announcement':'No funding announcement added yet'}</p>
     ${reading?'<p class="card" role="status">Reading the announcement. Your checklist, deadlines and the questions for your team appear in a minute or two.</p>':''}
     ${failed?`<p class="card err">${esc(run.error||'The announcement could not be read.')}</p>`:''}
     ${d.sponsor_due?`<ol class="dateline card" aria-label="Key dates">${points.map(([v,label],i)=>`<li class="${i===0?'now':near(v)&&i?'near':''}"><strong>${esc(label)}</strong><span class="sm mut">${i===0?esc(dateOnly(v)):esc(dateOnly(v))}</span></li>`).join('')}</ol>`:''}
@@ -892,8 +915,18 @@ async function renderAppPage(root,id,ready){
         <p class="mut">${q.count} short questions this announcement needs answered, like each person's role and time on the project. <button class="link" type="button" data-see-q>See the questions</button></p>
         <p><strong>${waiting.length?esc(names.join(', ').replace(/, ([^,]*)$/,' and $1'))+(waiting.length===1?" hasn't":" haven't")+' been sent them yet.':'Everyone on the team with an account has their questions.'}</strong></p></div>
         ${waiting.length?`<button class="btn p big" type="button" data-send-q>Send questions to ${waiting.length} ${waiting.length===1?'person':'people'}</button>`:''}</section>`
-      :a.opportunity_id&&!reading?'<p class="card mut">The questions for your team will appear here once the announcement has been read.</p>':''}`;
+      :a.opportunity_id&&!reading?'<p class="card mut">The questions for your team will appear here once the announcement has been read.</p>':''}
+    <section class="archive-sec" aria-labelledby="arch-h"><h3 id="arch-h" class="sec-h">Archive</h3>
+      <p class="sm mut">Archiving hides this application from every list, checklist and calendar, for you and your team. Nothing is deleted, and you can restore it from Archived applications.</p>
+      <button class="btn" type="button" data-archive-open aria-expanded="false">Archive this application</button>
+      <div data-archive-confirm hidden class="send"><span class="sm">Archive it now?</span><button class="btn p" type="button" data-archive>Archive</button><button class="btn" type="button" data-archive-cancel>Cancel</button></div></section>`;
   $('[data-form-back]',root).onclick=back;
+  const ao=$('[data-archive-open]',root),ac=$('[data-archive-confirm]',root);
+  ao.onclick=()=>{ac.hidden=false;ao.hidden=true;$('[data-archive]',root).focus()};
+  $('[data-archive-cancel]',root).onclick=()=>{ac.hidden=true;ao.hidden=false;ao.focus()};
+  $('[data-archive]',root).onclick=async e=>{e.target.disabled=true;
+    try{await api(`/api/forms/applications/${encodeURIComponent(id)}/archive`,{method:'POST'});toast('Application archived');loadChecklist();loadDeadlines();back()}
+    catch(err){toast(err.message);e.target.disabled=false}};
   if(reading){   /* while the announcement is read: check quietly, and redraw only when something changed (no flashing) */
     const poll=async()=>{if(!root.isConnected||appsView.mode!=='app'||appsView.id!==id)return;
       let next;try{next=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return setTimeout(poll,8000)}

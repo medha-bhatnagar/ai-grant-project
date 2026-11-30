@@ -132,6 +132,9 @@ CREATE TABLE IF NOT EXISTS requirement_items(
   document_id INTEGER REFERENCES documents(id),   -- the file that completed it, if any
   done_by INTEGER REFERENCES users(id), done_at TEXT, created_at TEXT NOT NULL,
   UNIQUE(application_id, doc_key, person_name));
+CREATE TABLE IF NOT EXISTS application_archive(   -- archived applications: hidden everywhere, kept until deleted
+  application_id TEXT PRIMARY KEY REFERENCES applications(id), archived_by INTEGER REFERENCES users(id),
+  archived_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS application_dates(   -- deadlines read from the announcement
   application_id TEXT NOT NULL REFERENCES applications(id),
   kind TEXT NOT NULL,                     -- sponsor_due | sps_internal

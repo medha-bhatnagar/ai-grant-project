@@ -189,7 +189,7 @@ def my_forms(user=Depends(current_user)):
                         a.title AS application_title
                  FROM form_assignments fa JOIN form_templates ft ON ft.id=fa.template_id
                  JOIN users u ON u.id=fa.user_id LEFT JOIN applications a ON a.id=fa.application_id
-                 WHERE fa.user_id=?"""
+                 WHERE fa.user_id=? AND (fa.application_id IS NULL OR fa.application_id NOT IN (SELECT application_id FROM application_archive))"""
         params = [user["id"]]
         if user["role"] == "guest":
             sql += " AND fa.application_id=?"
