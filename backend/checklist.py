@@ -155,10 +155,10 @@ def build(con, user, application_id, opportunity_id, meta, documents=()):
 
 def refresh(con, user, application_id):
     """Rebuild the checklist after the team changed, from what the last build saved (the announcement isn't
-    read again). Returns the number of items, or 0 if the application has no checklist yet."""
+    read again). An application with no checklist yet gets the standard NIH one. Returns the number of items."""
     rows = con.execute("SELECT * FROM requirement_items WHERE application_id=?", (application_id,)).fetchall()
-    if not rows:
-        return 0
+    if not rows:   # no announcement read yet: start from the standard NIH list, so new team members get their items
+        return build(con, user, application_id, None, {"agency": "NIH"})
     opportunity_id = next((r["opportunity_id"] for r in rows if r["opportunity_id"]), None)
     meta = {"agency": "NIH"} if any(r["source"] == "nih" and r["doc_key"] != "team_form" for r in rows) else {}
     pages = next((r["page_limit"] for r in rows if r["doc_key"] == "research_strategy" and r["page_limit"]), None)

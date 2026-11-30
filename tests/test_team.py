@@ -120,3 +120,12 @@ def test_without_the_grants_database_the_team_cant_change(pi1, monkeypatch):
         raise form_builder.FormBuilderError("The grant team list can't be read right now.")
     monkeypatch.setattr(form_builder, "team_members", unreadable)
     assert page(pi1, out["application_id"])["team_editable"] is False
+
+
+def test_adding_someone_before_any_announcement_still_gives_them_their_items(pi1, pi2):
+    TEAM_DB.append({"request_id": "SAMPLE-001", "person_id": "P001", "name": "Dr. Maria Alvarez", "role": "PI",
+                    "email": "x", "institution": "UConn Health"})
+    r = pi1.post("/api/forms/applications/SAMPLE-001/team", json={"person_id": "P005", "role": "Co-Investigator"})
+    assert r.status_code == 200, r.text
+    mine = {i["doc_key"] for i in pi2.get("/api/checklist/mine").json() if i["application_id"] == "SAMPLE-001"}
+    assert {"team_form", "biosketch", "security_training"} <= mine
