@@ -849,11 +849,12 @@ function renderNewApp(root){
     catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`;go.disabled=false}};
 }
 
-async function renderAppPage(root,id){
+async function renderAppPage(root,id,ready){
   const back=()=>{appsView.mode='list';renderApps(root)},reload=()=>renderAppPage(root,id);
-  root.innerHTML='<p class="mut sm">Loading…</p>';
-  let p;
-  try{p=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return appsError(root,e,reload)}
+  let p=ready;
+  if(!p){root.innerHTML='<p class="mut sm">Loading…</p>';
+    try{p=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return appsError(root,e,reload)}}
+  const seen=JSON.stringify(p);
   const a=p.application,d=p.dates,q=p.questions,run=p.run;
   const reading=run&&run.status==='running',failed=run&&run.status==='failed';
   const today=new Date().toISOString().slice(0,10);
@@ -887,9 +888,15 @@ async function renderAppPage(root,id){
         ${waiting.length?`<button class="btn p big" type="button" data-send-q>Send questions to ${waiting.length} ${waiting.length===1?'person':'people'}</button>`:''}</section>`
       :a.opportunity_id&&!reading?'<p class="card mut">The questions for your team will appear here once the announcement has been read.</p>':''}`;
   $('[data-form-back]',root).onclick=back;
-  if(reading){setTimeout(async()=>{if(!root.isConnected||appsView.id!==id)return;
-    try{const r=await api(`/api/forms/agent/runs/${run.id}`);if(r.status!=='running'){loadChecklist();loadDeadlines();}}catch(e){}
-    if(root.isConnected&&appsView.mode==='app'&&appsView.id===id)reload()},4000)}
+  if(reading){   /* while the announcement is read: check quietly, and redraw only when something changed (no flashing) */
+    const poll=async()=>{if(!root.isConnected||appsView.mode!=='app'||appsView.id!==id)return;
+      let next;try{next=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return setTimeout(poll,8000)}
+      if(!root.isConnected||appsView.mode!=='app'||appsView.id!==id)return;
+      const busy=$('#add-person',root)&&!$('#add-person',root).hidden;   /* don't close the search while someone is using it */
+      if(JSON.stringify(next)===seen||busy)return setTimeout(poll,5000);
+      if(!(next.run&&next.run.status==='running')){loadChecklist();loadDeadlines();}
+      renderAppPage(root,id,next)};
+    setTimeout(poll,5000)}
   const read=$('[data-read]',root);
   if(read)read.onclick=async()=>{const f=$('#ap-file',root).files[0],st=$('#ap-status',root);
     if(!f){st.innerHTML='<span class="err">Choose the announcement file first.</span>';return}
