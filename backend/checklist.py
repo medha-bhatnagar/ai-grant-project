@@ -105,7 +105,7 @@ def build(con, user, application_id, opportunity_id, meta, documents=()):
     if meta.get("due_date"):
         set_dates(con, application_id, opportunity_id, meta["due_date"])
     found = {d["doc_key"]: d for d in documents}
-    is_nih = meta.get("agency") == "NIH" or bool(re.match(r"(RFA|PAR|PAS|PA)-", str(opportunity_id or "")))
+    is_nih = meta.get("agency") == "NIH" or bool(re.match(r"(RFA|PAR|PAS|PA|NOT|OTA)-", str(opportunity_id or "")))
     pis = [p for p in people if p["role"] == "PI"]
     key_people = [p for p in people if p["role"] in ("PI", "Co-Investigator")]
     outside = [p for p in people if _outside(p)]
@@ -160,7 +160,9 @@ def refresh(con, user, application_id):
     if not rows:   # no announcement read yet: start from the standard NIH list, so new team members get their items
         return build(con, user, application_id, None, {"agency": "NIH"})
     opportunity_id = next((r["opportunity_id"] for r in rows if r["opportunity_id"]), None)
-    meta = {"agency": "NIH"} if any(r["source"] == "nih" and r["doc_key"] != "team_form" for r in rows) else {}
+    nih = any(r["source"] == "nih" and r["doc_key"] != "team_form" for r in rows) or \
+        bool(re.match(r"(RFA|PAR|PAS|PA|NOT|OTA)-", str(opportunity_id or "")))
+    meta = {"agency": "NIH"} if nih else {}
     pages = next((r["page_limit"] for r in rows if r["doc_key"] == "research_strategy" and r["page_limit"]), None)
     if pages:
         meta["research_strategy_pages"] = pages

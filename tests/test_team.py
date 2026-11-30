@@ -129,3 +129,26 @@ def test_adding_someone_before_any_announcement_still_gives_them_their_items(pi1
     assert r.status_code == 200, r.text
     mine = {i["doc_key"] for i in pi2.get("/api/checklist/mine").json() if i["application_id"] == "SAMPLE-001"}
     assert {"team_form", "biosketch", "security_training"} <= mine
+
+
+def test_team_members_see_the_application_in_their_list(pi1, pi2):
+    app = start(pi1)["application_id"]
+    pi1.post(f"/api/forms/applications/{app}/team", json={"person_id": "P005", "role": "Co-Investigator"})
+    listed = {a["id"]: a for a in pi2.get("/api/forms/my-applications").json()}
+    assert app in listed and listed[app]["mine"] is False
+    assert listed[app]["my_role"] == "Co-Investigator" and listed[app]["my_items"] >= 3
+    assert listed[app]["dates"]["team_due"] == "2026-11-30"
+    assert all(a["mine"] for a in pi1.get("/api/forms/my-applications").json())
+
+
+def test_a_test_application_can_be_deleted(pi1, capsys, monkeypatch):
+    from backend import delete_application as d
+    monkeypatch.setattr(d, "remove_team_list", lambda app: "grants database: skipped in tests")
+    app = start(pi1)["application_id"]
+    pi1.post(f"/api/forms/applications/{app}/team", json={"person_id": "P005", "role": "Co-Investigator"})
+    assert d.main([app]) == 0 and "Nothing deleted" in capsys.readouterr().out          # dry run first
+    assert pi1.get(f"/api/forms/applications/{app}/page").status_code == 200
+    assert d.main([app, "--yes"]) == 0
+    assert pi1.get(f"/api/forms/applications/{app}/page").status_code == 404
+    assert app not in {a["id"] for a in pi1.get("/api/forms/my-applications").json()}
+    assert d.main(["SAMPLE-001", "--yes"]) == 1                                            # seeded demo data stays

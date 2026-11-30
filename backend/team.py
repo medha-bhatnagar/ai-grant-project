@@ -137,9 +137,27 @@ def my_applications(user=Depends(current_user)):
         for app in rows:
             page = _page(con, user, app)
             team = page["team"]
-            out.append({**page["application"], "dates": page["dates"],
+            out.append({**page["application"], "dates": page["dates"], "mine": True,
                         "team_size": len(team), "answered": sum(1 for p in team if p["status"] == "answered"),
                         "reading": bool(page["run"] and page["run"]["status"] == "running")})
+        # applications someone else owns where I have something to do (checklist items or forms)
+        others = con.execute("""SELECT a.*, u.display_name AS owner_name FROM applications a JOIN users u ON u.id=a.owner_user_id
+                                WHERE a.owner_user_id<>? AND a.id IN (
+                                  SELECT application_id FROM requirement_items WHERE user_id=?
+                                  UNION SELECT application_id FROM form_assignments WHERE user_id=? AND application_id IS NOT NULL)
+                                ORDER BY a.updated_at DESC""", (user["id"],) * 3).fetchall()
+        for app in others:
+            items = con.execute("SELECT status FROM requirement_items WHERE application_id=? AND user_id=?",
+                                (app["id"], user["id"])).fetchall()
+            role = con.execute("SELECT team_role FROM requirement_items WHERE application_id=? AND user_id=? "
+                               "AND team_role IS NOT NULL LIMIT 1", (app["id"], user["id"])).fetchone()
+            d = checklist_dates(con, app["id"])
+            out.append({"id": app["id"], "title": app["title"], "status": app["status"], "mine": False,
+                        "opportunity_id": _opportunity(con, app["id"]), "owner_name": app["owner_name"],
+                        "my_role": role["team_role"] if role else None,
+                        "dates": {"team_due": team_due(con, app["id"]), "sps_internal": d.get("sps_internal"),
+                                  "sponsor_due": d.get("sponsor_due")},
+                        "my_items": len(items), "my_done": sum(1 for i in items if i["status"] == "Done")})
         return out
 
 

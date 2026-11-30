@@ -156,24 +156,37 @@ def extra_sentences(text, sections, limit=12000):
     return "\n".join(dict.fromkeys(out))
 
 
-def metadata(text):
+TODAY = None   # tests pin "today" so announcements with fixed dates keep working after those dates pass
+
+
+def metadata(text, today=None):
     """Facts read with plain patterns (no model): number, title, activity code, due date, agency."""
-    number = r"((?:RFA|PAR|PAS|PA|OTA|NOT)-(?:[A-Z]{2}-)?\d{2}-\d{3})"   # RFA-HG-27-007, PAR-25-123, PA-25-301
-    found = (re.search(r"(?:Funding Opportunity|Notice) Number[^A-Z]{0,20}" + number, text)
-             or re.search(r"\b" + number + r"\b", text))
+    from datetime import date, datetime
+    nofo = r"((?:RFA|PAR|PAS|PA|OTA)-(?:[A-Z]{2}-)?\d{2}-\d{3})"   # RFA-HG-27-007, PAR-25-123, PA-25-301
+    notice = r"(NOT-[A-Z]{2}-\d{2}-\d{3})"                         # a notice (e.g. NOT-TR-26-007), not a NOFO
+    # a funding opportunity number wins over a notice number: a notice usually points to the NOFO it's about
+    found = (re.search(r"Funding Opportunity Number[^A-Z]{0,20}" + nofo, text) or re.search(r"\b" + nofo + r"\b", text)
+             or re.search(r"Notice Number[^A-Z]{0,20}" + notice, text) or re.search(r"\b" + notice + r"\b", text))
     title = (re.search(r"(?:Notice of )?Funding Opportunity Title\s*:?\s+(.{10,250}?)\s+(?:Activity Code|Announcement Type|"
                        r"Related Notices|Assistance Listing|Funding Opportunity Number)", text, re.S)
-             or re.search(r"(?:Notice of )?Funding Opportunity Title\s*:?\s+([^\n]{10,250})", text))
+             or re.search(r"(?:Notice of )?Funding Opportunity Title\s*:?\s+([^\n]{10,250})", text)
+             or re.search(r"\bTitle\s*:\s*([^\n]{10,250})", text))
     code = re.search(r"Activity Code\s+([A-Z][A-Z0-9]{1,3})\b", text)
-    due = re.search(r"(?:Application Due Dates?|Due Date)[^A-Za-z0-9]*.{0,400}?((?:January|February|March|April|May|"
-                    r"June|July|August|September|October|November|December) \d{1,2}, \d{4})", text, re.S)
+    # the first due date that hasn't passed: announcements also list past rounds, release and expiry dates
+    month = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
+    today = today or TODAY or date.today()
     due_iso = None
-    if due:
-        from datetime import datetime
-        try:
-            due_iso = datetime.strptime(due.group(1), "%B %d, %Y").date().isoformat()
-        except ValueError:
-            pass
+    for label in re.finditer(r"(?:Application Due Dates?|Due Dates? for Applications|Due Date)", text):
+        for m in re.finditer(month, text[label.end():label.end() + 600]):
+            try:
+                day = datetime.strptime(m.group(0), "%B %d, %Y").date()
+            except ValueError:
+                continue
+            if day >= today:
+                due_iso = day.isoformat()
+                break
+        if due_iso:
+            break
     return {"opportunity_id": found.group(1) if found else None,
             "title": re.sub(r"\s+", " ", title.group(1)).strip() if title else None,
             "mechanism": code.group(1) if code else None, "due_date": due_iso, "project_years": project_years(text),

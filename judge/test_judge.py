@@ -8,6 +8,14 @@ import judge
 import server
 
 
+@pytest.fixture(autouse=True)
+def pin_today():
+    """Sample announcements are due Dec 14, 2026: keep the tests valid after that date."""
+    import datetime
+    import form_builder
+    form_builder.TODAY = datetime.date(2026, 11, 1)
+
+
 def test_read_queries_are_accepted_and_capped():
     assert judge.check_query({"op": "collections"}) == {"op": "collections"}
     assert judge.check_query({"op": "find", "collection": "budgets", "limit": 500})["limit"] == judge.MAX_DOCS

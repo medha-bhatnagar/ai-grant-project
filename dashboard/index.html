@@ -815,14 +815,20 @@ async function renderApps(root){
   try{list=await api('/api/forms/my-applications')}catch(e){return appsError(root,e,()=>renderApps(root))}
   const soon=d=>d&&(new Date(d+'T12:00:00')-Date.now())<14*864e5;
   const team=a=>a.reading?'Reading the announcement…':a.team_size<=1?'Add your team':a.answered===a.team_size?`All ${a.team_size} answered`:`${a.answered} of ${a.team_size} have answered`;
+  const others=list.filter(a=>!a.mine);list=list.filter(a=>a.mine);
+  const helping=others.length?`<h3 class="sub-h">Applications you're helping with</h3><ul class="app-list">${others.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'')}${a.owner_name?' · PI: '+esc(a.owner_name):''}${a.my_role?' · You: '+esc(a.my_role):''}</span></div>
+      <div><span class="sm mut">Your part due</span><br><strong${soon(a.dates.team_due)?' class="due-soon"':''}>${a.dates.team_due?esc(dateOnly(a.dates.team_due)):'Not set yet'}</strong></div>
+      <div><span class="sm mut">Your items</span><br><strong>${a.my_done} of ${a.my_items} done</strong></div>
+      <button class="btn" type="button" data-go-req>See your items<span class="sr-only"> for ${esc(a.title)}</span></button></li>`).join('')}</ul>`:'';
   root.innerHTML=`<div class="apps-head"><div><h2 class="page-h">Your applications</h2><p class="mut">Each application starts from one funding announcement. Open one to see its team and deadlines.</p></div>
     <button class="btn p big" type="button" data-new-app>Start a new application</button></div>
     ${list.length?`<ul class="app-list">${list.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'No announcement added yet')}</span></div>
       <div><span class="sm mut">Due to SPS</span><br><strong${soon(a.dates.sps_internal)?' class="due-soon"':''}>${a.dates.sps_internal?esc(dateOnly(a.dates.sps_internal)):'Not set yet'}</strong></div>
       <div><span class="sm mut">Team</span><br><strong${team(a)==='Add your team'?' class="due-soon"':''}>${esc(team(a))}</strong></div>
       <button class="btn" type="button" data-open-app="${esc(a.id)}">Open<span class="sr-only"> ${esc(a.title)}</span></button></li>`).join('')}</ul>`
-      :'<p class="card mut">No applications yet. Start one from the funding announcement you are applying to.</p>'}`;
+      :'<p class="card mut">No applications of your own yet. Start one from the funding announcement you are applying to.</p>'}${helping}`;
   $('[data-new-app]',root).onclick=()=>{appsView.mode='new';renderApps(root)};
+  $$('[data-go-req]',root).forEach(b=>b.onclick=()=>{pi.tab='req';drawPI()});
   $$('[data-open-app]',root).forEach(b=>b.onclick=()=>{appsView.mode='app';appsView.id=b.dataset.openApp;renderApps(root)});
 }
 

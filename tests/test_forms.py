@@ -287,3 +287,14 @@ def test_announcement_number_title_and_project_period_are_read():
                                       "The maximum project period is 5 years.") == 5
     assert form_builder.project_years("Award Project Period\nThe maximum project period is five years.") == 5
     assert form_builder.project_years("no period stated") is None
+
+
+def test_past_due_dates_are_skipped_and_nofo_numbers_beat_notices():
+    from datetime import date
+    text = ("Notice Number: NOT-TR-26-007. This notice concerns PAR-26-115.\n"
+            "Application Due Date(s): January 22, 2025; February 16, 2027\n")
+    m = form_builder.metadata(text, today=date(2026, 11, 30))
+    assert m["opportunity_id"] == "PAR-26-115" and m["due_date"] == "2027-02-16"
+    assert form_builder.metadata("Notice Number: NOT-TR-26-007. Due Date: January 22, 2025",
+                                 today=date(2026, 11, 30)) == {**m, "opportunity_id": "NOT-TR-26-007", "due_date": None,
+                                                                "title": None, "agency": None}
