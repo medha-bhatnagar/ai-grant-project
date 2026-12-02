@@ -21,6 +21,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend import config  # noqa: E402
 from backend import main  # noqa: E402
+import form_builder  # noqa: E402  (on the path once the app is imported)
+from datetime import date  # noqa: E402
+
+form_builder.TODAY = date(2026, 11, 1)   # sample announcements are due Dec 14, 2026: keep tests valid after that
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 

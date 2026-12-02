@@ -1,0 +1,51 @@
+{
+  "_note": "What each field of each test form SHOULD get. A data key means 'fill with this value'; check_when means 'tick this box when the value is yes/no'; null means 'must stay blank for a person'; 'signature' must never be filled. The two real forms are measured against their maps in forms/fill_maps/.",
+  "test_subaward_commitment.pdf": {
+    "for": "outside",
+    "fields": {
+      "Txt1": "applicant.legal_name", "PI_Prime": "application.contact_pi", "Proj_Ttl": "application.title",
+      "FOA_No": "application.number", "Spons": "application.sponsor",
+      "Sub_Org_Legal": "institution.legal_name", "SubUEI": "institution.uei", "Sub_EIN": "institution.fein",
+      "Sub_Addr": "institution.address", "Sub_City": "institution.city", "Sub_St": "institution.state",
+      "Sub_Zip": "institution.zip", "Cong_Dist": "institution.congressional_district",
+      "FDP_Y": {"key": "institution.fdp_clearinghouse", "check_when": "yes"},
+      "FDP_N": {"key": "institution.fdp_clearinghouse", "check_when": "no"},
+      "SubPI_Nm": "person.full_name", "SubPI_eRA": "person.era_commons_id", "SubPI_Email": "person.email",
+      "Sub_AdminNm": "institution.grants_admin.name", "Sub_AdminEmail": "institution.grants_admin.email",
+      "Sub_AdminPh": "institution.grants_admin.phone",
+      "IDC_Rate": "institution.fa_rate", "IDC_Base": "institution.fa_base",
+      "Rate_Agr_Dt": "institution.fa_agreement_date", "Cog_Agency": "institution.cognizant_agency",
+      "HS_Y": {"key": "person.human_subjects", "check_when": "yes"},
+      "HS_N": {"key": "person.human_subjects", "check_when": "no"},
+      "FWA_No": "institution.human_subjects_assurance",
+      "Budget_Total": null, "Period_Start": null, "Period_End": null,
+      "AOR_Sig": "signature", "AOR_Nm": "institution.aor.name", "AOR_Ttl": "institution.aor.title", "Sign_Dt": null
+    }
+  },
+  "test_key_personnel.pdf": {
+    "for": "internal",
+    "fields": {
+      "F01": "person.full_name", "F02": "person.title", "F03": "person.department", "F04": "person.organization",
+      "F05": "person.email", "F06": "person.phone", "F07": "person.era_commons_id", "F08": "person.orcid",
+      "F09": "application.title", "F10": "application.number", "F11": "person.role",
+      "F12": "person.person_months_y1", "F13": "person.research_security_training_date",
+      "F14": null, "F15": "signature", "F16": null
+    }
+  },
+  "test_institution_sheet.pdf": {
+    "for": "owner",
+    "fields": {
+      "org_name": "applicant.legal_name", "org_uei": "applicant.uei", "org_ein": "applicant.fein",
+      "org_ipf": "applicant.era_commons_ipf", "org_street": "applicant.address", "org_city": "applicant.city",
+      "org_state": "applicant.state", "org_zip": "applicant.zip", "org_cd": "applicant.congressional_district",
+      "aor_name": "applicant.aor.name", "aor_title": "applicant.aor.title", "aor_email": "applicant.aor.email",
+      "aor_phone": "applicant.aor.phone", "sps_name": "applicant.sps.name", "sps_email": "applicant.sps.email",
+      "fa_pct": "applicant.fa_rate", "fa_base": "applicant.fa_base", "fa_date": "applicant.fa_agreement_date",
+      "fringe_pct": "applicant.fringe_rate", "fwa": "applicant.human_subjects_assurance",
+      "olaw": "applicant.animal_welfare_assurance",
+      "cs_yes": {"key": "application.cost_sharing_required", "check_when": "yes"},
+      "cs_no": {"key": "application.cost_sharing_required", "check_when": "no"},
+      "sps_received": null
+    }
+  }
+}

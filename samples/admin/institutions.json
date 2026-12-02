@@ -1,0 +1,69 @@
+{
+  "_note": "FICTIONAL administrator data for development and demos. Every identifier, rate and person here is made up. Do not replace with real values in the repo: real data comes from SPS through the app.",
+  "institutions": [
+    {
+      "id": "uconn-health",
+      "names": ["UConn Health"],
+      "legal_name": "UConn Health (DEMO)",
+      "address": "100 Example Drive", "city": "Farmington", "state": "CT", "zip": "06000",
+      "congressional_district": "CT-05",
+      "uei": "DEMOUEI00001",
+      "fein": "00-0000001",
+      "era_commons_ipf": "DEMO-IPF-0001",
+      "fa_rate_percent": 60.0, "fa_base": "MTDC", "fa_agreement_date": "2026-07-01", "cognizant_agency": "DHHS",
+      "fringe_rate_percent": 30.0,
+      "human_subjects_assurance": "FWA-DEMO-0001",
+      "animal_welfare_assurance": "D00-DEMO-01",
+      "fdp_clearinghouse": true,
+      "coi_policy_compliant": true,
+      "contacts": {
+        "aor": {"name": "Pat Example", "title": "Director, Sponsored Program Services (DEMO)", "email": "aor.demo@example.org", "phone": "860-555-0100"},
+        "sps": {"name": "Jordan Ellis", "title": "Grants Specialist (DEMO)", "email": "jellis@example.org", "phone": "860-555-0101"},
+        "grants_admin": {"name": "Jordan Ellis", "title": "Grants Specialist (DEMO)", "email": "jellis@example.org", "phone": "860-555-0101"},
+        "financial": {"name": "Casey Ledger", "title": "Post-Award Accountant (DEMO)", "email": "postaward.demo@example.org", "phone": "860-555-0102"},
+        "irb": {"name": "Riley Review", "title": "IRB Office (DEMO)", "email": "irb.demo@example.org", "phone": "860-555-0103"}
+      }
+    },
+    {
+      "id": "partner-university",
+      "names": ["Partner University", "Partner University (external)"],
+      "legal_name": "Partner University (DEMO)",
+      "address": "1 Sample Quad", "city": "Providence", "state": "RI", "zip": "02900",
+      "congressional_district": "RI-01",
+      "uei": "DEMOUEI00002",
+      "fein": "00-0000002",
+      "era_commons_ipf": "DEMO-IPF-0002",
+      "fa_rate_percent": 55.5, "fa_base": "MTDC", "fa_agreement_date": "2025-07-01", "cognizant_agency": "DHHS",
+      "fringe_rate_percent": 28.0,
+      "human_subjects_assurance": "FWA-DEMO-0002",
+      "animal_welfare_assurance": null,
+      "fdp_clearinghouse": true,
+      "coi_policy_compliant": true,
+      "contacts": {
+        "aor": {"name": "Morgan Sample", "title": "Director, Office of Research Administration (DEMO)", "email": "ora.demo@example.org", "phone": "401-555-0200"},
+        "grants_admin": {"name": "Alex Grant", "title": "Senior Grants Officer (DEMO)", "email": "grants.demo@example.org", "phone": "401-555-0201"},
+        "financial": {"name": "Robin Invoice", "title": "Research Accountant (DEMO)", "email": "invoices.demo@example.org", "phone": "401-555-0202"}
+      }
+    },
+    {
+      "id": "partner-research-institute",
+      "names": ["Partner Research Institute", "Partner Research Institute (external)"],
+      "legal_name": "Partner Research Institute (DEMO)",
+      "address": "50 Placeholder Road", "city": "Boston", "state": "MA", "zip": "02100",
+      "congressional_district": "MA-07",
+      "uei": "DEMOUEI00003",
+      "fein": "00-0000003",
+      "era_commons_ipf": null,
+      "fa_rate_percent": 48.0, "fa_base": "TDC", "fa_agreement_date": "2026-01-01", "cognizant_agency": "ONR",
+      "fringe_rate_percent": 25.0,
+      "human_subjects_assurance": null,
+      "animal_welfare_assurance": "D00-DEMO-03",
+      "fdp_clearinghouse": false,
+      "coi_policy_compliant": true,
+      "contacts": {
+        "aor": {"name": "Drew Placeholder", "title": "Vice President for Research (DEMO)", "email": "vpr.demo@example.org", "phone": "617-555-0300"},
+        "grants_admin": {"name": "Sky Officer", "title": "Contracts Manager (DEMO)", "email": "contracts.demo@example.org", "phone": "617-555-0301"}
+      }
+    }
+  ]
+}

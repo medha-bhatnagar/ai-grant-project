@@ -7,3 +7,8 @@ data
 app.db
 files.zip
 files 2
+.env
+.env.*
+!.env.example
+.pytest_cache
+*.zip

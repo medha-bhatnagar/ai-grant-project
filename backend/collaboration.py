@@ -474,7 +474,8 @@ def applications(user=Depends(current_user)):
     with db.db() as con:
         base = """SELECT a.*, u.display_name AS owner_name, u.login_id AS owner_login_id,
                          (SELECT COUNT(*) FROM documents d WHERE d.application_id=a.id) AS document_count
-                  FROM applications a JOIN users u ON u.id=a.owner_user_id"""
+                  FROM applications a JOIN users u ON u.id=a.owner_user_id
+                  JOIN (SELECT id AS live_id FROM applications WHERE id NOT IN (SELECT application_id FROM application_archive)) live ON live.live_id=a.id"""
         if user["role"] == "guest":
             rows = con.execute(
                 base + " WHERE a.id=? ORDER BY a.updated_at DESC",
@@ -562,30 +563,45 @@ async def create_document(
         app = _user_can_access(con, user, application_id)
         if user["role"] not in ("pi", "sps") and user["id"] != app["owner_user_id"]:
             raise HTTPException(403, "You cannot create documents for this application")
-        now = _now()
-        cur = con.execute(
-            """INSERT INTO documents
-               (application_id,name,category,owner_user_id,status,current_version,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?)""",
-            (application_id, clean_name, category.strip()[:80] or "Other",
-             user["id"], "Uploaded", 0, now, now),
-        )
-        document_id = cur.lastrowid
-        storage_key = f"{secrets.token_hex(16)}{suffix}"
-        path = _storage_path(storage_key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-        con.execute(
-            """INSERT INTO document_versions
-               (document_id,version,original_name,storage_key,content_type,size_bytes,uploaded_by,uploaded_at)
-               VALUES(?,?,?,?,?,?,?,?)""",
-            (document_id, 1, Path(file.filename or clean_name).name, storage_key,
-             content_type, len(content), user["id"], now),
-        )
-        con.execute("UPDATE documents SET current_version=1 WHERE id=?", (document_id,))
-        _activity(con, user["id"], application_id, document_id, "document_created",
-                  {"name": clean_name, "category": category})
+        document_id = store_new_document(con, user, application_id, clean_name, category,
+                                         file.filename, suffix, content, content_type)
     return {"id": document_id, "application_id": application_id, "version": 1}
+
+
+def store_new_document(con, user, application_id, name, category, filename, suffix, content, content_type,
+                       tick_checklist=True):
+    """Save a checked upload (from _read_upload) as a new document, version 1. Callers check permission first.
+    Also used by the checklist (backend/checklist.py), so every upload is stored the same way. The document
+    filler passes tick_checklist=False: an auto-filled draft never completes anyone's item."""
+    now = _now()
+    cur = con.execute(
+        """INSERT INTO documents
+           (application_id,name,category,owner_user_id,status,current_version,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?)""",
+        (application_id, name, category.strip()[:80] or "Other", user["id"], "Uploaded", 0, now, now),
+    )
+    document_id = cur.lastrowid
+    storage_key = f"{secrets.token_hex(16)}{suffix}"
+    path = _storage_path(storage_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    con.execute(
+        """INSERT INTO document_versions
+           (document_id,version,original_name,storage_key,content_type,size_bytes,uploaded_by,uploaded_at)
+           VALUES(?,?,?,?,?,?,?,?)""",
+        (document_id, 1, Path(filename or name).name, storage_key, content_type, len(content), user["id"], now),
+    )
+    con.execute("UPDATE documents SET current_version=1 WHERE id=?", (document_id,))
+    _activity(con, user["id"], application_id, document_id, "document_created", {"name": name, "category": category})
+    if tick_checklist:
+        _tick_checklist(con, user, application_id, document_id)
+    return document_id
+
+
+def _tick_checklist(con, user, application_id, document_id):
+    """A new file may complete someone's checklist item (backend/checklist.py)."""
+    from .checklist import on_document
+    on_document(con, user, application_id, document_id)
 
 
 @router.get("/documents/{document_id}")
@@ -653,6 +669,7 @@ async def upload_version(
         )
         _activity(con, user["id"], doc["application_id"], document_id, "version_uploaded",
                   {"version": version, "name": Path(file.filename or "upload").name})
+        _tick_checklist(con, user, doc["application_id"], document_id)
     return {"ok": True, "document_id": document_id, "version": version}
 
 

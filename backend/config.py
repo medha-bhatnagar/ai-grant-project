@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent  # the backend/ folder
+BASE = Path(__file__).resolve().parent  # the backend/ folder
 
 
 def secret(name, default=""):
@@ -19,7 +19,7 @@ USERS_CSV = os.environ.get(
     "ALLOWED_USERS_CSV",
     os.environ.get("USERS_CSV", str(BASE / "allowed_users.demo.csv")),
 )
-FRONTEND_DIR = os.environ.get("FRONTEND_DIR", str(BASE.parent / "frontend"))
+FRONTEND_DIR = os.environ.get("FRONTEND_DIR", str(BASE.parent / "dashboard"))
 STORAGE_DIR = os.environ.get("STORAGE_DIR", str(BASE / "data" / "uploads"))
 MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
 ALLOWED_UPLOAD_EXTENSIONS = {

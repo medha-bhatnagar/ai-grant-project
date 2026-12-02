@@ -30,6 +30,12 @@ async def lifespan(app):
     db.init_db()
     from .collaboration import init as init_collaboration
     init_collaboration()
+    from .forms import init as init_forms
+    init_forms()
+    if config.AUTH_PROVIDER == "demo":   # fictional administrator data, for development and demos only
+        from .institution_data import load_seed
+        with db.db() as con:
+            print(f"loaded {load_seed(con)} fictional institutions (samples/admin/institutions.json)")
     yield
 
 
@@ -232,6 +238,22 @@ def health():
 from .collaboration import router as collaboration_router
 
 app.include_router(collaboration_router)
+
+from .assistant import router as assistant_router  # the AI Judge chat (signed-in users only)
+
+app.include_router(assistant_router)
+
+from .forms import router as forms_router  # My Forms and the Form Builder agent (signed-in users only)
+
+app.include_router(forms_router)
+
+from .checklist import router as checklist_router  # checklists, deadlines, send to SPS (signed-in users only)
+
+app.include_router(checklist_router)
+from .team import router as team_router  # Applications page: start an application, add/remove team members
+app.include_router(team_router)
+from .fill import router as fill_router  # document filler: fill uploaded PDF forms from saved data
+app.include_router(fill_router)
 
 
 class FrontendFiles(StaticFiles):

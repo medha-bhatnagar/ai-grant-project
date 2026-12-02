@@ -1,36 +1,50 @@
+# The whole app in one container. Settings come from the .env file (copy .env.example).
+#   docker compose up -d --build      start (first time: a few minutes)
+#   docker compose down               stop
+#
+# Its own project name, so it never replaces a teammate's containers. To run a second copy on the
+# same machine, set COMPOSE_PROJECT_NAME and APP_PORT to something different in that copy's .env.
+name: grant-assistant
+
 services:
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
+    build: .
+    # Shares the VM's network so the Judge reaches the VM's MongoDB at localhost, like mongosh does.
+    # It listens on 127.0.0.1 only: open it from your PC through an SSH tunnel.
+    network_mode: host
     environment:
+      APP_PORT: ${APP_PORT:-8000}
       AUTH_PROVIDER: ${AUTH_PROVIDER:-demo}
       ALLOW_DEMO: ${ALLOW_DEMO:-1}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8000}
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me}
-      DB_PATH: /app/data/app.db
-      USERS_CSV: /app/backend/allowed_users.demo.csv
-      FRONTEND_DIR: /app/dashboard
-      STORAGE_DIR: /app/data/uploads
       SESSION_HOURS: ${SESSION_HOURS:-8}
       CAS_SERVER_URL: ${CAS_SERVER_URL:-}
       OIDC_METADATA_URL: ${OIDC_METADATA_URL:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_USER_CLAIM: ${OIDC_USER_CLAIM:-preferred_username}
-      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}                  # Microsoft Graph mail (guest codes)
       GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
       GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET:-}
       GRAPH_SENDER_EMAIL: ${GRAPH_SENDER_EMAIL:-}
       GUEST_INVITATION_HOURS: ${GUEST_INVITATION_HOURS:-72}
       GUEST_CODE_MINUTES: ${GUEST_CODE_MINUTES:-10}
+      MONGO_DB: ${MONGO_DB:-grants}                          # the Judge's own database; never grant_rag
+      MONGO_URL: ${MONGO_URL:-}                              # optional: a database address with a password
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`, kept in .env
+      GMAIL_SENDER: ${GMAIL_SENDER:-}                        # Gmail sending for the chat's emails
+      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}                  # (see judge/mailer.py)
+      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      EMAIL_TEST_TO: ${EMAIL_TEST_TO:-}                      # demo: send every draft here instead
     volumes:
-      - app_data:/app/data
+      - app_data:/app/data                    # sign-in sessions, collaboration documents and uploads
+      - ./agents:/app/agents:ro               # add, remove or edit LLMs without rebuilding
+      - ./people.json:/app/people.json:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      test: ["CMD", "sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${APP_PORT:-8000}/api/health')\""]
       interval: 30s
       timeout: 5s
       retries: 3

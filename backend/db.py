@@ -78,6 +78,88 @@ CREATE TABLE IF NOT EXISTS chat_messages(
   attachment_name TEXT, attachment_storage_key TEXT, attachment_content_type TEXT,
   attachment_size_bytes INTEGER,
   edited_at TEXT, deleted_at TEXT, created_at TEXT NOT NULL);
+-- My Forms (backend/forms.py). A form is data: fields_json is a list of field definitions (judge/form_catalog.py).
+CREATE TABLE IF NOT EXISTS agent_runs(       -- one row per Form Builder job, so people can see what the AI did
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL,   -- build_form
+  opportunity_id TEXT, application_id TEXT,
+  started_by INTEGER NOT NULL REFERENCES users(id),
+  model TEXT, status TEXT NOT NULL DEFAULT 'running',   -- running | done | failed
+  summary TEXT, error TEXT, result_json TEXT,   -- result_json: requirements and rules, with quotes and flags
+  started_at TEXT NOT NULL, finished_at TEXT);
+CREATE TABLE IF NOT EXISTS form_templates(
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,                     -- general | announcement
+  opportunity_id TEXT,                    -- the announcement number, e.g. RFA-HG-27-007 (NULL for general)
+  application_id TEXT REFERENCES applications(id),   -- the application whose announcement it was made from
+  title TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  fields_json TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',  -- manual | agent
+  status TEXT NOT NULL DEFAULT 'draft',   -- draft | approved | retired
+  agent_run_id INTEGER REFERENCES agent_runs(id),
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL,
+  approved_by INTEGER REFERENCES users(id), approved_at TEXT);
+CREATE TABLE IF NOT EXISTS form_assignments(  -- one person's copy of a form (for one application)
+  id INTEGER PRIMARY KEY,
+  template_id INTEGER NOT NULL REFERENCES form_templates(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  application_id TEXT REFERENCES applications(id),   -- NULL for the general form
+  team_role TEXT,                                    -- PI | Co-Investigator | Collaborator (from the grant team)
+  status TEXT NOT NULL DEFAULT 'Not started',        -- Not started | In progress | Submitted
+  due_at TEXT, assigned_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT,
+  UNIQUE(template_id, user_id, application_id));
+CREATE TABLE IF NOT EXISTS form_answers(
+  assignment_id INTEGER NOT NULL REFERENCES form_assignments(id),
+  field_key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'user',    -- user | prefill-confirmed
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(assignment_id, field_key));
+-- Checklists (backend/checklist.py): what each person must provide, made when an announcement is read.
+CREATE TABLE IF NOT EXISTS requirement_items(
+  id INTEGER PRIMARY KEY,
+  application_id TEXT NOT NULL REFERENCES applications(id),
+  opportunity_id TEXT,
+  doc_key TEXT NOT NULL,                  -- judge/doc_catalog.py
+  title TEXT NOT NULL,
+  person_name TEXT NOT NULL DEFAULT '',   -- who provides it ('' = the application as a whole)
+  user_id INTEGER REFERENCES users(id),   -- NULL when that person has no app account yet
+  team_role TEXT,
+  source TEXT NOT NULL DEFAULT 'nih',     -- nih (always for NIH) | announcement (with a quote) | team
+  source_quote TEXT, page_limit INTEGER, due_at TEXT,
+  status TEXT NOT NULL DEFAULT 'To do',   -- To do | Done
+  document_id INTEGER REFERENCES documents(id),   -- the file that completed it, if any
+  done_by INTEGER REFERENCES users(id), done_at TEXT, created_at TEXT NOT NULL,
+  UNIQUE(application_id, doc_key, person_name));
+CREATE TABLE IF NOT EXISTS institutions(   -- administrator data: one row per institution (FICTIONAL in the repo seed)
+  id TEXT PRIMARY KEY, names_json TEXT NOT NULL DEFAULT '[]', legal_name TEXT NOT NULL,
+  address TEXT, city TEXT, state TEXT, zip TEXT, congressional_district TEXT,
+  uei TEXT, fein TEXT, era_commons_ipf TEXT,
+  fa_rate_percent REAL, fa_base TEXT, fa_agreement_date TEXT, cognizant_agency TEXT, fringe_rate_percent REAL,
+  human_subjects_assurance TEXT, animal_welfare_assurance TEXT,
+  fdp_clearinghouse INTEGER, coi_policy_compliant INTEGER,
+  source TEXT NOT NULL DEFAULT 'demo_seed',   -- demo_seed | sps (entered by SPS; the seed never overwrites these)
+  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS institution_contacts(   -- signing official (aor), SPS, grants admin, IRB, ...
+  institution_id TEXT NOT NULL REFERENCES institutions(id), role TEXT NOT NULL,
+  name TEXT NOT NULL, title TEXT, email TEXT, phone TEXT,
+  PRIMARY KEY(institution_id, role));
+CREATE TABLE IF NOT EXISTS filled_documents(   -- each draft the document filler made, with its field report
+  id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications(id),
+  source_document_id INTEGER NOT NULL REFERENCES documents(id), source_version INTEGER NOT NULL,
+  draft_document_id INTEGER REFERENCES documents(id), for_user_id INTEGER REFERENCES users(id),
+  for_person TEXT, form_id TEXT, tier TEXT, report_json TEXT NOT NULL DEFAULT '[]',
+  filled INTEGER NOT NULL DEFAULT 0, needs_you INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+  agent_run_id INTEGER REFERENCES agent_runs(id), created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS application_archive(   -- archived applications: hidden everywhere, kept until deleted
+  application_id TEXT PRIMARY KEY REFERENCES applications(id), archived_by INTEGER REFERENCES users(id),
+  archived_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS application_dates(   -- deadlines read from the announcement
+  application_id TEXT NOT NULL REFERENCES applications(id),
+  kind TEXT NOT NULL,                     -- sponsor_due | sps_internal
+  date TEXT NOT NULL, title TEXT NOT NULL, opportunity_id TEXT,
+  PRIMARY KEY(application_id, kind));
 """
 
 

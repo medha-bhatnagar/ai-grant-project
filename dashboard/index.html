@@ -26,10 +26,12 @@
   <div class="page"><div class="pi-wrap lay-A" id="pi-wrap">
     <div class="tabs" role="tablist" id="p-tabs" aria-label="Investigator sections"></div>
     <div class="shell"><div class="main">
-      <div role="tabpanel" id="pn-req"><h2>Requirements to complete</h2><p class="preview-note"><span><strong>Preview.</strong> This checklist uses sample applications and is not connected yet. Checking items here is not saved.</span></p><div id="p-req"></div></div>
+      <div role="tabpanel" id="pn-req"><h2>Requirements to complete</h2><p class="mut sm">Your part of each application, made from its funding announcement. Upload a file or mark an item done; finished items move to Ready to submit.</p><div id="p-req" aria-live="polite"></div></div>
       <div role="tabpanel" id="pn-dl" hidden><div class="card"><div id="p-cal"></div><div id="p-mydl"></div></div></div>
       <div role="tabpanel" id="pn-ready" hidden><h2>Ready to submit</h2><div id="p-ready"></div></div>
-      <div role="tabpanel" id="pn-col" hidden><h2>Shared documents</h2><p class="mut sm">Documents you are working on with SPS and outside collaborators, such as human subjects forms, subawards, and budgets.</p><div class="card" id="p-col"></div></div>
+      <div role="tabpanel" id="pn-col" hidden><h2>Grant teams</h2><p class="mut sm">PIs, investigators and collaborators on each request. Ask the assistant to add someone.</p><div class="card" id="p-team"></div><h2>Shared documents</h2><p class="mut sm">Documents you are working on with SPS and outside collaborators, such as human subjects forms, subawards, and budgets.</p><div class="card" id="p-col"></div></div>
+      <div role="tabpanel" id="pn-apps" hidden><div id="p-apps" aria-live="polite"></div></div>
+      <div role="tabpanel" id="pn-forms" hidden><h2>My forms</h2><p class="mut sm">Information you give once and the team uses to fill in grant documents. Nothing is sent to the sponsor from here.</p><div id="p-forms" aria-live="polite"></div></div>
       <div role="tabpanel" id="pn-chat" hidden><div id="chat-slot"></div></div>
     </div><aside class="dock" id="dock"></aside></div>
   </div></div>
@@ -63,6 +65,7 @@
       </div>
     </div>
     <div id="sn-dl" hidden><div class="card" id="s-cal"></div></div>
+    <div id="sn-tpl" hidden><div class="card" id="s-tpl" aria-live="polite"></div></div>
   </div>
 </section>
 <dialog id="pdf-review-modal" class="pdf-review">
@@ -109,11 +112,7 @@ const previewNote=t=>`<p class="preview-note"><span><strong>Preview.</strong> ${
 /* ---------- sample data (replace with API calls later) ---------- */
 const T={sub:['Submission','Submit','#16324A'],rev:['SPS review','Review','#5B3F8F'],cmp:['Compliance (IRB/IACUC)','IRB/IACUC','#9A5200'],col:['Collaborator input','Collab','#2E6A4E'],frm:['Forms and budget','Forms','#44525C']};
 const mk=(a,f)=>a.map(n=>({n,done:f(n)}));
-const REQ=[
- {id:'SAMPLE-001',pi:'[PI name 1]',src:'NIH',status:'Incomplete',items:mk(['Budget','Budget justification','Biosketch','Specific aims'],n=>n==='Biosketch'),act:['[Date] · [Who]: [Action]']},
- {id:'SAMPLE-002',pi:'[PI name 2]',src:'Foundation',status:'In review by SPS',items:mk(['Budget','Biosketch','Research plan'],()=>true),act:['[Date] · [Who]: [Action]','[Date] · [Who]: [Action]']},
- {id:'SAMPLE-003',pi:'[PI name 3]',src:'NIH',status:'Incomplete',items:mk(['Budget','Budget justification','Letters of support'],()=>false),act:['[Date] · [Who]: [Action]']}];
-const DL=[[1,'frm','SAMPLE-001','Budget due to SPS'],[3,'col','SAMPLE-001','External collaborator input due'],[4,'cmp','SAMPLE-001','IRB paperwork due'],[6,'rev','SAMPLE-002','SPS internal review'],[9,'sub','SAMPLE-002','Submission deadline'],[12,'cmp','SAMPLE-003','IACUC protocol due'],[16,'frm','SAMPLE-003','Forms due to SPS'],[21,'sub','SAMPLE-001','Submission deadline']].map(([o,t,r,x])=>({d:add(D0,o),t,r,x}));
+let DL=[];   // deadlines from /api/checklist/deadlines (loadDeadlines): sponsor, SPS, my items and forms, team items
 const COL=[
  {id:1,name:'Human subjects (IRB) application',req:'SAMPLE-001',kind:'Human subjects',ver:'v3',turn:'PI',who:['PI','SPS','External: [name]'],msgs:[['SPS','[Date]','The consent form needs revised language.'],['PI','[Date]','Updated in v2, please check.'],['External','[Date]','[Collaborator comment]']]},
  {id:2,name:'Animal use (IACUC) protocol',req:'SAMPLE-001',kind:'Animal use',ver:'v1',turn:'External',who:['PI','SPS','External: [name]'],msgs:[['PI','[Date]','Draft sent to the outside contributor.']]},
@@ -127,14 +126,57 @@ function drawTabs(list,items,cur,on,panelFor){
   list.onkeydown=e=>{if(!/^Arrow(Left|Right|Up|Down)$/.test(e.key))return;e.preventDefault();const t=$$('.tab',list),i=t.indexOf(document.activeElement);if(i<0)return;const n=t[(i+(/Right|Down/.test(e.key)?1:-1)+t.length)%t.length];on(n.dataset.id);$('.tab[aria-selected=true]',list).focus()};
 }
 
-/* ---------- chat (one component, placed differently per layout) ---------- */
-function makeChat(id,q,a){
+/* ---------- grant teams (from the database, via /api/team) ---------- */
+async function refreshTeams(){
+  const roots=['#p-team'].map(s=>$(s)).filter(Boolean);
+  let team;
+  try{const r=await fetch('/api/team',{credentials:'same-origin'});if(!r.ok)throw new Error();team=(await r.json()).team||[]}
+  catch(e){roots.forEach(r=>r.innerHTML='<p class="mut sm">Team list unavailable right now.</p>');return}
+  const order={'PI':0,'Co-Investigator':1,'Collaborator':2},by={};
+  team.forEach(m=>(by[m.request_id]=by[m.request_id]||[]).push(m));
+  const out=Object.keys(by).sort().map(id=>`<h3 style="margin:8px 0 4px">${esc(id)}</h3>`+
+    by[id].sort((a,b)=>order[a.role]-order[b.role]).map(m=>`<div class="row"><span><span class="tag">${esc(m.role)}</span> <strong>${esc(m.name)}</strong><br>
+     <span class="sm mut">${esc(m.title)} · ${esc(m.department)} · ${esc(m.institution)} · ${esc(m.email)}${m.invited_by?' · invited by '+esc(m.invited_by):''}</span></span></div>`).join('')).join('')
+    ||'<p class="mut sm">No teams yet. Ask the assistant to set one up.</p>';
+  roots.forEach(r=>r.innerHTML=out);
+}
+
+/* Turns the assistant's simple Markdown (bold, bullets, links) into safe HTML. Links can only go to
+   this app's own /api/ files or to an Outlook compose page. */
+function md(text){
+  const blocks=[];let list=null;
+  for(const raw of esc(text).split('\n')){
+    const line=raw.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^#+\s*/,'')
+      .replace(/\[([^\]]+)\]\((\/api\/[A-Za-z0-9_\/.-]+)\)/g,'<a href="$2" download>$1</a>')
+      .replace(/\[([^\]]+)\]\((https:\/\/outlook\.office\.com\/mail\/deeplink\/compose\?[^)\s"<>]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+    const item=line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
+    if(item){if(!list){list=[];blocks.push(list)}list.push(item[1])}
+    else{list=null;if(line.trim())blocks.push(line)}
+  }
+  return blocks.map(b=>Array.isArray(b)?'<ul>'+b.map(i=>'<li>'+i+'</li>').join('')+'</ul>':'<p>'+b+'</p>').join('');
+}
+
+/* ---------- chat (one component, placed differently per layout) ----------
+   Sends each message to the AI Judge (POST /api/chat, signed-in users only) with what the user is looking at. */
+function makeChat(id,greeting){
   const r=document.createElement('aside');r.id=id;r.className='card chat';
-  r.innerHTML=`<h2 style="margin:0">Assistant</h2>${previewNote('The assistant is not connected yet. Replies below are placeholders, not real answers.')}<span class="sm mut about"></span><div class="log" role="log" aria-live="polite"><p class="sm mut">Example questions: what is still missing from this application, or does the budget match the justification?</p></div><form class="send"><label class="sr" for="${id}-in">Message</label><input class="inp" id="${id}-in" placeholder="Ask a question" autocomplete="off"><button class="btn p" type="submit">Send</button></form>`;
-  const log=$('.log',r);
-  r.setAbout=t=>$('.about',r).textContent=t?'Asking about: '+t:'';
-  $('form',r).onsubmit=e=>{e.preventDefault();const i=$('input',r),v=i.value.trim();if(!v)return;const m=document.createElement('div');m.className='msg me';m.textContent=v;log.append(m);i.value='';
-    setTimeout(()=>{const b=document.createElement('div');b.className='msg bot';b.textContent='Placeholder reply. The assistant is not connected yet.';log.append(b);log.scrollTop=log.scrollHeight},500);log.scrollTop=log.scrollHeight};
+  r.innerHTML=`<h2 style="margin:0">Assistant</h2><span class="sm mut about"></span><div class="log" role="log" aria-live="polite"><div class="msg bot"></div></div><form class="send"><label class="sr" for="${id}-in">Message</label><input class="inp" id="${id}-in" placeholder="Ask a question" autocomplete="off"><button class="btn p" type="submit">Send</button></form>`;
+  const log=$('.log',r),session=id+'-'+Math.random().toString(36).slice(2,10);let about='';
+  log.children[0].textContent=greeting;
+  r.setAbout=t=>{about=t||'';$('.about',r).textContent=t?'Asking about: '+t:''};
+  const say=(cls,text)=>{const m=document.createElement('div');m.className='msg '+cls;m.textContent=text;log.append(m);log.scrollTop=log.scrollHeight;return m};
+  $('form',r).onsubmit=async e=>{e.preventDefault();const i=$('.send input',r),btn=$('.send button',r),v=i.value.trim();if(!v)return;
+    say('me',v);i.value='';btn.disabled=true;
+    const b=say('bot','Thinking... the assistant may take a minute.');
+    try{
+      const res=await fetch('/api/chat',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:session,message:v,context:about})});
+      const data=await res.json().catch(()=>({}));
+      if(res.ok)b.innerHTML=md(data.reply);else b.textContent='The assistant is unavailable: '+(data.detail||'error '+res.status);
+      const who=[...new Set((data.steps||[]).filter(x=>x.startsWith('judge uses ask_')).map(x=>x.split(' ')[2].slice(4)+' specialist'))];
+      if(res.ok&&who.length){const s=document.createElement('div');s.className='sm mut';s.style.marginTop='6px';
+        s.textContent='Consulted: '+who.join(', ')+((data.steps||[]).some(x=>x.includes('specialist uses'))?' · used its tools':'');b.append(s)}
+    }catch(err){b.textContent='Could not reach the assistant. Is the app running?'}
+    finally{btn.disabled=false;log.scrollTop=log.scrollHeight;refreshTeams()}};
   return r;
 }
 
@@ -148,7 +190,7 @@ function cal(root,reqId){
   const wk=st.v==='week',lim=wk?9:2;
   const chip=x=>`<span class="dl" style="background:${T[x.t][2]}" title="${x.r}: ${x.x}">${wk?`${T[x.t][1]}: ${x.r}<br>${x.x}`:`${T[x.t][1]} ${x.r.slice(-3)}`}</span>`;
   const up=list.filter(x=>x.d>=D0).sort((a,b)=>a.d-b.d).slice(0,6);
-  root.innerHTML=`${previewNote('These deadlines are sample dates. Real contribution deadlines assigned to you are listed under the calendar.')}<div class="cal-h"><span role="group" aria-label="View"><button class="chip" data-v="week" aria-pressed="${wk}">Week</button> <button class="chip" data-v="month" aria-pressed="${!wk}">Month</button></span>
+  root.innerHTML=`${DL.length?'':'<p class="mut sm">No deadlines yet. They appear when a funding announcement is added to an application, or when someone asks you for something by a date.</p>'}<div class="cal-h"><span role="group" aria-label="View"><button class="chip" data-v="week" aria-pressed="${wk}">Week</button> <button class="chip" data-v="month" aria-pressed="${!wk}">Month</button></span>
    <button class="btn" data-n="-1" aria-label="Previous">&lsaquo;</button><button class="btn" data-n="0">Today</button><button class="btn" data-n="1" aria-label="Next">&rsaquo;</button><strong>${title}</strong></div>
    <div class="grid7 ${wk?'wk':''}">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="dn">${d}</div>`).join('')}${days.map(d=>{const L=by[key(d)]||[];return `<div class="day${key(d)===key(D0)?' t':''}${!wk&&d.getMonth()!==mo?' o':''}"><div class="dh">${d.getDate()}</div>${L.slice(0,lim).map(chip).join('')}${L.length>lim?`<span class="sm">+${L.length-lim} more</span>`:''}</div>`}).join('')}</div>
    <div class="legend">${Object.values(T).map(t=>`<span><span class="sw" style="background:${t[2]}"></span>${t[0]}</span>`).join('')}</div>
@@ -418,19 +460,12 @@ async function liveCollaboration(root, role, reqId, initialDocId=null, apps=null
 let ME=null;
 let MY_APPS=null;   // the signed-in investigator's real applications (from the API)
 const pi={tab:'col',lay:'A',open:false};
-const piChat=makeChat('chat-pi','What is still missing for SAMPLE-001?','[Reply lists missing items and cites the announcement section]');
-const left=()=>REQ.reduce((a,r)=>a+r.items.filter(i=>!i.done).length,0);
-const doneN=()=>REQ.reduce((a,r)=>a+r.items.filter(i=>i.done).length,0);
+const piChat=makeChat('chat-pi','👋 Hi! How can I help you today? I can start a new application with you step by step, build your team, make a budget spreadsheet, or check requirements, CVs, formatting and deadlines.');
+const left=()=>CHECK.filter(i=>i.status!=='Done').length||null;
+const doneN=()=>CHECK.filter(i=>i.status==='Done').length||null;
 const myCol=role=>COL.filter(c=>c.turn===role).length;
-function renderReq(){
-  $('#p-req').innerHTML=REQ.map(r=>{const rest=r.items.filter(i=>!i.done);return `<div class="card"><div class="row h"><div><h3>${r.id}</h3><span class="sm mut">${r.src}, ${r.items.length-rest.length} of ${r.items.length} complete</span></div>${statusTag(r.status)}</div>
-   <div class="sm mut" style="margin:10px 0 2px">${rest.length?'Requirements left to complete':'All requirements complete: see Ready to submit'}</div>
-   ${rest.map(i=>`<label class="row"><span>${i.n}</span><span class="sm"><input type="checkbox" data-r="${r.id}" data-n="${i.n}"> Mark completed</span></label>`).join('')}</div>`}).join('');
-}
 function renderReady(){
-  $('#p-ready').innerHTML=previewNote('The application cards below use sample data, and sending to SPS here is not saved. Uploading a new document at the bottom of this page is real.')+REQ.map(r=>{const d=r.items.filter(i=>i.done),all=d.length===r.items.length&&['Incomplete','Changes requested'].includes(r.status);
-   return `<div class="card"><div class="row h"><h3>${r.id}</h3><button class="btn p" data-send="${r.id}" ${all?'':'disabled'}>Send to SPS for review</button></div>
-   ${d.length?d.map(i=>`<div class="row"><span>${i.n}</span><span><button class="btn" data-toast="Viewing documents">View</button> <button class="btn" data-back="${r.id}|${i.n}">Move back</button></span></div>`).join(''):'<p class="mut sm">No completed documents yet. Mark them completed on the Requests tab.</p>'}</div>`}).join('')+`<div class="card"><h3>Upload a new document</h3><p class="sm mut">Choose an application, enter document details, then drop a file below.</p>
+  $('#p-ready').innerHTML='<div id="ready-apps"><p class="mut sm">Loading…</p></div>'+`<div class="card"><h3>Upload a new document</h3><p class="sm mut">Choose an application, enter document details, then drop a file below.</p>
    <div class="form-grid upload-grid"><label class="field"><span>Application</span><select class="inp" id="new-doc-app">${MY_APPS===null?'<option value="">Loading…</option>':MY_APPS.map(a=>`<option value="${esc(a.id)}"${a.id===pi.app?' selected':''}>${esc(a.id)}: ${esc(a.title)}</option>`).join('')||'<option value="">No applications yet</option>'}</select></label><label class="field"><span>Document name</span><input class="inp" id="new-doc-name" maxlength="200"></label><label class="field"><span>Category</span><input class="inp" id="new-doc-category" placeholder="For example, IRB" maxlength="80"></label></div>
    <label class="dropzone" id="new-doc-drop">Drop a new document here or click to choose one<input id="new-doc-file" type="file" hidden></label><p class="sm mut" id="new-doc-status" aria-live="polite"></p></div>`;
   const drop=$('#new-doc-drop'), input=$('#new-doc-file');
@@ -445,32 +480,114 @@ function renderReady(){
     drop.classList.remove('busy');input.value='';
     if(!response.ok){status.textContent=await apiError(response);return}
     pi.app=form.get('application_id');
-    status.textContent='Uploaded. You can find it on the Collaboration tab.';toast('Document uploaded');piCol()};
+    status.textContent='Uploaded. You can find it on the Collaboration tab.';toast('Document uploaded');piCol();fillReady($('#ready-apps'));loadChecklist()};
   input.onchange=e=>submit(e.target.files[0]);
   ['dragenter','dragover'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add('over')}));
   ['dragleave','drop'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.remove('over')}));
   drop.addEventListener('drop',e=>submit(e.dataTransfer.files[0]));
+  if(ME)fillReady($('#ready-apps'));
 }
+/* ---------- Requirements checklist, Ready to submit and deadlines (from /api/checklist) ----------
+   Made when the PI adds the funding announcement (My forms → Team forms). Each person sees their own items. */
+let CHECK=[];   // my checklist items in every application
+function setTabBadge(id,n){const tab=$('#p-tabs-'+id);if(!tab)return;let b=$('.badge',tab);if(!n){b?.remove();return}if(!b){b=document.createElement('span');b.className='badge';tab.append(b)}b.textContent=n}
+async function loadChecklist(){
+  try{CHECK=await api('/api/checklist/mine')}catch(e){CHECK=[]}
+  setTabBadge('req',left());setTabBadge('ready',doneN());
+}
+const KIND_FOR={sub:'sub',rev:'rev',col:'col',frm:'frm'};
+async function loadDeadlines(){
+  try{DL=(await api('/api/checklist/deadlines')).map(x=>({d:new Date(x.date+'T12:00:00'),t:KIND_FOR[x.kind]||'frm',r:x.application_id,x:x.title}))}catch(e){DL=[]}
+  if($('#p-cal')&&!$('#pn-dl').hidden)cal($('#p-cal'),ME?.role==='guest'?ME.application_id:null);
+  if(ME?.role==='sps'&&$('#s-cal'))cal($('#s-cal'));
+}
+const sourceTag=i=>i.source==='announcement'?'<span class="tag">From the announcement</span>':i.source==='team'?'<span class="tag">Because of your team</span>':'<span class="tag">NIH standard</span>';
+function docLinks(i){
+  if(!i.document)return i.status==='Done'?'<span class="sm mut">Marked done</span>':'';
+  const d=i.document,base=`/api/collaboration/documents/${d.id}/versions/${d.version}`;
+  return d.is_pdf?`<button class="btn small" type="button" data-preview="${d.id}|${d.version}|${esc(d.name)}" aria-label="Preview ${esc(d.name)}">👁 Preview</button>`
+    :`<a class="btn small" href="${base}/download" aria-label="Download ${esc(d.name)}">⬇ Download</a>`;
+}
+function itemRow(i,opts={}){
+  const who=i.for_whole_application?'For the application':(i.person_name||'')+(i.team_role?` (${esc(i.team_role)})`:'');
+  const meta=[opts.showWho?esc(who):'',i.page_limit?`${i.page_limit} page${i.page_limit===1?'':'s'} max`:'',i.due_at?`Due ${esc(dateOnly(i.due_at))}`:'',(!i.user_id&&opts.showWho)?'No app account yet: invite them from Collaboration':''].filter(Boolean).join(' · ');
+  const why=i.source_quote?`<details class="why"><summary>Why it's needed</summary><blockquote>${esc(i.source_quote)}</blockquote></details>`:'';
+  const actions=i.status==='Done'
+    ?`${docLinks(i)} <button class="btn small" type="button" data-undo="${i.id}">Not done yet</button>`
+    :(i.is_form?`<button class="btn small" type="button" data-goto-forms>Open My forms</button>`
+      :`<label class="btn small">Upload<input type="file" hidden data-upload="${i.id}" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"></label> <button class="btn small" type="button" data-done="${i.id}">Mark done</button>`);
+  return `<div class="row check-row"><span><strong>${esc(i.title)}</strong> ${sourceTag(i)}<br><span class="sm mut">${meta}</span>${why}</span><span class="send">${actions}</span></div>`;
+}
+function wireItems(root,after){
+  $$('[data-done]',root).forEach(b=>b.onclick=async()=>{try{await api(`/api/checklist/items/${b.dataset.done}/done`,{method:'POST'});toast('Marked done');after()}catch(e){toast(e.message)}});
+  $$('[data-undo]',root).forEach(b=>b.onclick=async()=>{try{await api(`/api/checklist/items/${b.dataset.undo}/undo`,{method:'POST'});after()}catch(e){toast(e.message)}});
+  $$('[data-upload]',root).forEach(inp=>inp.onchange=async()=>{const f=inp.files[0];if(!f)return;const fd=new FormData();fd.set('file',f);
+    toast(`Uploading ${f.name}…`);try{await api(`/api/checklist/items/${inp.dataset.upload}/upload`,{method:'POST',body:fd});toast('Uploaded and marked done');after()}catch(e){toast(e.message)}});
+  $$('[data-preview]',root).forEach(b=>b.onclick=()=>{const[id,v,name]=b.dataset.preview.split('|');openPdfReview(Number(id),`/api/collaboration/documents/${id}/versions/${v}/preview`,name,after)});
+  $$('[data-goto-forms]',root).forEach(b=>b.onclick=()=>{pi.tab='forms';drawPI()});
+}
+async function renderReq(){
+  const root=$('#p-req');if(!root||!ME)return;
+  root.innerHTML='<p class="mut sm">Loading your checklist…</p>';
+  await loadChecklist();
+  const by={};CHECK.forEach(i=>(by[i.application_id]=by[i.application_id]||[]).push(i));
+  const mineHTML=Object.entries(by).map(([app,items])=>{const open=items.filter(i=>i.status!=='Done'),done=items.length-open.length;
+    return `<div class="card"><div class="row h"><div><h3>${esc(app)}${items[0].application_title?': '+esc(items[0].application_title):''}</h3><span class="sm mut">${esc(items[0].opportunity_id||'')} · ${done} of ${items.length} done</span></div></div>
+      ${open.map(i=>itemRow(i)).join('')||'<p class="sm mut">All your items are done. They are on Ready to submit.</p>'}</div>`}).join('');
+  root.innerHTML=(mineHTML||`<p class="mut sm card">Nothing to do yet. Your checklist appears when the PI adds the funding announcement${ME.role==='pi'?' (Applications → Start a new application)':''}.</p>`)
+    +(ME.role==='pi'?'<div id="team-check"></div>':'');
+  wireItems(root,()=>renderReq());
+  if(ME.role==='pi'){
+    if(MY_APPS===null)await loadMyApps();
+    const box=$('#team-check',root);if(!box||!MY_APPS.length)return;
+    const parts=await Promise.all(MY_APPS.map(a=>api(`/api/checklist/applications/${encodeURIComponent(a.id)}`).catch(()=>null)));
+    box.innerHTML=parts.filter(p=>p&&p.items.some(i=>i.user_id!==ME.id)).map(p=>{
+      const others=p.items.filter(i=>i.user_id!==ME.id),open=others.filter(i=>i.status!=='Done');
+      return `<div class="card"><h3>Your team's items: ${esc(p.application.id)}</h3><span class="sm mut">${others.length-open.length} of ${others.length} done. You can upload or mark items for them too.</span>
+        ${open.map(i=>itemRow(i,{showWho:true})).join('')||'<p class="sm mut">Everyone is done.</p>'}</div>`}).join('');
+    wireItems(box,()=>renderReq());
+  }
+}
+async function fillReady(root){
+  if(!root)return;
+  let apps=[];
+  if(ME?.role==='pi'){if(MY_APPS===null)await loadMyApps();apps=(await Promise.all(MY_APPS.map(a=>api(`/api/checklist/applications/${encodeURIComponent(a.id)}`).catch(()=>null)))).filter(p=>p&&p.items.length)}
+  if(!apps.length){
+    await loadChecklist();const done=CHECK.filter(i=>i.status==='Done');
+    root.innerHTML=done.length?`<div class="card"><h3>Your finished items</h3>${done.map(i=>itemRow(i)).join('')}</div>`:'<p class="mut sm card">Nothing is ready yet. Finished checklist items appear here, with a preview of each document.</p>';
+    wireItems(root,()=>fillReady(root));return;
+  }
+  root.innerHTML=apps.map(p=>{const done=p.items.filter(i=>i.status==='Done'),open=p.items.length-done.length,st=p.application.status;
+    const canSend=['Incomplete','Changes requested'].includes(st);
+    return `<div class="card"><div class="row h"><div><h3>${esc(p.application.id)}: ${esc(p.application.title)}</h3><span class="sm mut">${done.length} of ${p.items.length} items ready${p.dates.sponsor_due?` · Due to SPS ${esc(dateOnly(p.dates.sps_internal))}, sponsor ${esc(dateOnly(p.dates.sponsor_due))}`:''}</span></div>${statusTag(st)}</div>
+      ${done.map(i=>itemRow(i,{showWho:true})).join('')||'<p class="mut sm">No finished items yet.</p>'}
+      <div class="form-actions">${canSend?`<button class="btn p" type="button" data-send-sps="${esc(p.application.id)}" data-open="${open}">Send to SPS for review</button>${open?`<span class="sm mut">${open} item${open===1?' is':'s are'} still open. You can send now and finish them while SPS reviews.</span>`:''}`:`<span class="sm mut">${esc(statusLabel(st))}.</span>`}</div></div>`}).join('');
+  wireItems(root,()=>fillReady(root));
+  $$('[data-send-sps]',root).forEach(b=>b.onclick=async()=>{b.disabled=true;
+    try{await api(`/api/checklist/applications/${encodeURIComponent(b.dataset.sendSps)}/send-to-sps`,{method:'POST'});toast('Sent to SPS for review');MY_APPS=null;fillReady(root)}
+    catch(e){toast(e.message);b.disabled=false}});
+}
+
 function drawPI(focus){
-  const items=ME?.role==='guest'?[['col','Collaboration'],['dl','Deadlines']]:[['col','Collaboration'],['req','Requests',left()],['dl','Deadlines'],['ready','Ready to submit',doneN()]];
+  const items=ME?.role==='guest'?[['col','Collaboration'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines']]:[['col','Collaboration'],['apps','Applications'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines'],['ready','Ready to submit',doneN()]];
   if(pi.tab==='chat')pi.tab='req';
   drawTabs($('#p-tabs'),items,pi.tab,id=>{pi.tab=id;drawPI()},id=>'pn-'+id);
-  ['req','dl','ready','col','chat'].forEach(id=>$('#pn-'+id).hidden=id!==pi.tab);
+  ['req','dl','ready','col','apps','forms','chat'].forEach(id=>$('#pn-'+id).hidden=id!==pi.tab);
   $('#pi-wrap').className='pi-wrap lay-'+pi.lay;
   $('#dock').append(piChat);
   $('#drawer').hidden=true;$('#fab').hidden=true;
   piChat.setAbout((items.find(i=>i[0]===pi.tab)||[])[1]||'');
   if(focus)$('.tab[aria-selected=true]',$('#p-tabs')).focus();
+  if(pi.tab==='forms')renderMyForms($('#p-forms'));
+  if(pi.tab==='apps')renderApps($('#p-apps'));
+  if(pi.tab==='req')renderReq();
+  if(pi.tab==='ready')renderReady();
   if(pi.tab==='dl'){
-    cal($('#p-cal'),ME?.role==='guest'?ME.application_id:null);
+    cal($('#p-cal'),ME?.role==='guest'?ME.application_id:null);loadDeadlines();
     loadAssignedDeadlines($('#p-mydl'),ME?.role==='guest'?ME.application_id:null);
   }
 }
-function refreshPI(){renderReq();renderReady();drawPI()}
-$('#p-req').onchange=e=>{const c=e.target.closest('[data-r]');if(!c)return;REQ.find(r=>r.id===c.dataset.r).items.find(i=>i.n===c.dataset.n).done=true;refreshPI();syncStaff();toast('Moved to Ready to submit')};
-$('#p-ready').onclick=e=>{const s=e.target.closest('[data-send]'),b=e.target.closest('[data-back]');
-  if(s){REQ.find(r=>r.id===s.dataset.send).status='In review by SPS';refreshPI();syncStaff();toast('Sent to SPS (sample data only)')}
-  if(b){const[id,n]=b.dataset.back.split('|');REQ.find(r=>r.id===id).items.find(i=>i.n===n).done=false;refreshPI();syncStaff()}};
+function refreshPI(){drawPI()}
 const piCol=()=>{
   if(ME?.role==='guest')return liveCollaboration($('#p-col'),'Guest',ME.application_id);
   if(MY_APPS===null)return loadMyApps().then(piCol);
@@ -482,11 +599,470 @@ async function loadMyApps(){
   try{const r=await fetch('/api/collaboration/applications',{credentials:'same-origin'});MY_APPS=r.ok?await r.json():[]}catch(e){MY_APPS=[]}
   renderReady();
 }
-renderReq();renderReady();cal($('#p-cal'));   // sample content only; real data loads in boot() after sign-in
+/* ---------- My forms (from /api/forms) ----------
+   One renderer draws any form from its field list, so ready-made forms and AI-drafted forms look the same.
+   Answers are checked again by the server; nothing here decides what is valid. */
+let FORMS_OPEN=null;   // how many of my forms aren't submitted yet (tab badge)
+function setFormsBadge(n){
+  FORMS_OPEN=n;const tab=$('#p-tabs-forms');if(!tab)return;
+  let b=$('.badge',tab);
+  if(!n){b?.remove();return}
+  if(!b){b=document.createElement('span');b.className='badge';tab.append(b)}
+  b.textContent=n;
+}
+async function loadFormsBadge(){try{setFormsBadge((await api('/api/forms/mine')).filter(f=>f.status!=='Submitted').length)}catch(e){}}
+const FORM_STATUS={'Not started':'Incomplete','In progress':'Incomplete','Submitted':'Approved'};
+const formTag=s=>`<span class="tag" data-status="${esc(FORM_STATUS[s]||'')}">${esc(s)}</span>`;
+const dateOnly=v=>{if(!v)return '';const d=new Date(String(v).length===10?v+'T12:00:00':v);return isNaN(d)?String(v):d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
+async function api(url,opts={}){
+  const r=await fetch(url,{credentials:'same-origin',...opts});
+  if(!r.ok){let detail=null;try{detail=(await r.clone().json()).detail}catch(e){}
+    const err=new Error(detail&&typeof detail==='object'?detail.message:await apiError(r));err.errors=detail&&detail.errors||null;err.status=r.status;throw err}
+  return r.json();
+}
+const sendJSON=(url,method,body)=>api(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+function shown(f,values,role,preview){
+  const c=f.show_if;if(!c||preview)return true;
+  if(c.role)return c.role.includes(role);
+  return (c.in||[]).includes(values[c.field]);
+}
+function fieldHTML(f,i,v,pre,ro){
+  const id=`ff-${i}`,req=f.required?' <span aria-hidden="true">*</span><span class="sr-only">(required)</span>':'';
+  const help=f.help?`<span class="sm mut" id="${id}-h">${esc(f.help)}</span>`:'';
+  const desc=`aria-describedby="${f.help?id+'-h ':''}${id}-e"`,dis=ro?' disabled':'';
+  const note=pre?`<span class="prefill-note">From ${esc(pre.source)}. Please check it.</span>`:'';
+  const why=f.rule&&f.rule.quote?`<details class="why"><summary>Why we ask</summary><blockquote>${esc(f.rule.quote)}</blockquote><span class="sm mut">From the funding announcement.</span></details>`:'';
+  const used=f.used_for&&f.used_for.length?`<span class="sm mut">Used for: ${esc(f.used_for.join(', '))}</span>`:'';
+  const err=`<span class="field-err" id="${id}-e" role="alert"></span>`;
+  const opts=f.options||[{value:'yes',label:'Yes'},{value:'no',label:'No'}];
+  let input;
+  if(f.type==='textarea')input=`<textarea class="inp" id="${id}" rows="3" ${desc}${dis}>${esc(v??'')}</textarea>`;
+  else if(f.type==='select')input=`<select class="inp" id="${id}" ${desc}${dis}><option value="">Choose…</option>${opts.map(o=>`<option value="${esc(o.value)}"${v===o.value?' selected':''}>${esc(o.label)}</option>`).join('')}</select>`;
+  else if(f.type==='yes_no'||f.type==='multiselect'){
+    const kind=f.type==='yes_no'?'radio':'checkbox',vals=Array.isArray(v)?v:[v];
+    return `<fieldset class="form-q" data-key="${esc(f.key)}" data-type="${f.type}"><legend>${esc(f.label)}${req}</legend>${help}${note}
+      <div class="choice-row">${opts.map((o,j)=>`<label><input type="${kind}" name="${id}" value="${esc(o.value)}"${vals.includes(o.value)?' checked':''}${dis}> ${esc(o.label)}</label>`).join('')}</div>${used}${why}${err}</fieldset>`;
+  }else if(f.type==='person_months_by_year'){
+    const n=Number(f.years||5),vals=Array.isArray(v)?v:[];
+    return `<fieldset class="form-q" data-key="${esc(f.key)}" data-type="${f.type}"><legend>${esc(f.label)}${req}</legend>${help}${note}
+      <div class="year-grid">${Array.from({length:n},(_,j)=>`<label class="field"><span>Year ${j+1}</span><input class="inp" type="number" inputmode="decimal" min="0" max="${esc(f.max??12)}" step="0.1" value="${esc(vals[j]??'')}" ${desc}${dis}></label>`).join('')}</div>
+      ${f.check&&f.check.text?`<span class="sm mut">The announcement says ${esc(f.check.text)}.</span>`:''}${used}${why}${err}</fieldset>`;
+  }else if(f.type==='repeating_group'){
+    const rows=Array.isArray(v)&&v.length?v:[{}];
+    const row=(r,k)=>`<div class="group-row">${(f.fields||[]).map(s=>`<label class="field"><span>${esc(s.label)}${s.required?' *':''}</span><input class="inp" data-sub="${esc(s.key)}" type="${s.type==='number'?'number':'text'}" value="${esc(r[s.key]??'')}"${dis}></label>`).join('')}${ro?'':`<button class="btn" type="button" data-remove-row aria-label="Remove row ${k+1}">Remove</button>`}</div>`;
+    return `<fieldset class="form-q" data-key="${esc(f.key)}" data-type="${f.type}"><legend>${esc(f.label)}${req}</legend>${help}
+      <div class="group-rows">${rows.map(row).join('')}</div>${ro?'':'<button class="btn" type="button" data-add-row>Add another</button>'}${err}</fieldset>`;
+  }else{
+    const type={email:'email',number:'number',date:'date'}[f.type]||'text';
+    input=`<input class="inp" id="${id}" type="${type}" value="${esc(v??'')}"${f.min!=null?` min="${esc(f.min)}"`:''}${f.max!=null?` max="${esc(f.max)}"`:''} ${desc}${dis}>`;
+  }
+  return `<div class="form-q" data-key="${esc(f.key)}" data-type="${f.type}"><label class="field" for="${id}"><span>${esc(f.label)}${req}</span></label>${help}${note}${input}${used}${why}${err}</div>`;
+}
+/* Draw a form. ctx: {role, readOnly, preview (show every question, e.g. for review), onRemove(index)} */
+function renderForm(root,fields,answers,prefill,ctx){
+  const values={...answers};const prefilled=new Set();
+  Object.entries(prefill||{}).forEach(([k,p])=>{if(values[k]==null){values[k]=p.value;prefilled.add(k)}});
+  root.innerHTML=`<div class="form-errors err" role="alert" hidden></div>`+fields.map((f,i)=>{
+    const wrap=html=>`<div class="form-item" data-i="${i}">${html}${ctx.onRemove?`<button class="btn small" type="button" data-remove-field="${i}">Remove this question</button>`:''}${ctx.preview&&f.show_if?`<span class="sm mut">${f.show_if.role?'Asked of: '+esc(f.show_if.role.join(', ')):'Shown when another answer matches'}</span>`:''}</div>`;
+    if(f.type==='info')return wrap(`<p class="form-info"><strong>${esc(f.label)}.</strong> ${esc(String(f.text||'').replace('{team_role}',ctx.role||'not set yet'))}</p>`);
+    return wrap(fieldHTML(f,i,values[f.key],prefilled.has(f.key)?prefill[f.key]:null,ctx.readOnly||ctx.preview));
+  }).join('');
+  const read=()=>{const out={};fields.forEach((f,i)=>{
+    if(!f.key||f.type==='info')return;const q=$(`.form-item[data-i="${i}"] .form-q`,root);if(!q)return;
+    if(f.type==='yes_no'){const c=$('input:checked',q);out[f.key]=c?c.value:null}
+    else if(f.type==='multiselect')out[f.key]=$$('input:checked',q).map(c=>c.value);
+    else if(f.type==='person_months_by_year')out[f.key]=$$('input',q).map(x=>x.value===''?null:Number(x.value));
+    else if(f.type==='repeating_group')out[f.key]=$$('.group-row',q).map(r=>Object.fromEntries($$('[data-sub]',r).map(x=>[x.dataset.sub,x.type==='number'?(x.value===''?null:Number(x.value)):x.value.trim()]))).filter(r=>Object.values(r).some(x=>x!==''&&x!=null));
+    else{const x=$('input,textarea,select',q);out[f.key]=x.value===''?null:(f.type==='number'?Number(x.value):x.value)}
+  });return out};
+  const refresh=()=>{const v=read();fields.forEach((f,i)=>{$(`.form-item[data-i="${i}"]`,root).hidden=!shown(f,v,ctx.role,ctx.preview)})};
+  root.oninput=e=>{root.dataset.dirty='1';const q=e.target.closest('.form-q');if(q)prefilled.delete(q.dataset.key);refresh()};
+  root.onchange=root.oninput;
+  root.onclick=e=>{
+    const add=e.target.closest('[data-add-row]'),rm=e.target.closest('[data-remove-row]'),rf=e.target.closest('[data-remove-field]');
+    if(add){const rows=$('.group-rows',add.parentElement),first=$('.group-row',rows),copy=first.cloneNode(true);$$('input',copy).forEach(x=>x.value='');rows.append(copy);root.dataset.dirty='1'}
+    if(rm){const rows=rm.closest('.group-rows');if($$('.group-row',rows).length>1)rm.closest('.group-row').remove();else $$('input',rm.closest('.group-row')).forEach(x=>x.value='');root.dataset.dirty='1'}
+    if(rf&&ctx.onRemove)ctx.onRemove(Number(rf.dataset.removeField));
+  };
+  refresh();
+  return {
+    values:()=>{const v=read();fields.forEach(f=>{if(f.key&&f.type!=='info'&&!shown(f,v,ctx.role))v[f.key]=null});return v},
+    prefilled:()=>[...prefilled],
+    showErrors:errors=>{
+      $$('.field-err',root).forEach(x=>x.textContent='');$$('.form-q.bad',root).forEach(x=>x.classList.remove('bad'));
+      const box=$('.form-errors',root),keys=Object.keys(errors||{});box.hidden=!keys.length;
+      if(!keys.length)return;
+      box.textContent=keys.length===1?'One answer needs attention.':`${keys.length} answers need attention.`;
+      keys.forEach(k=>{const q=$(`.form-q[data-key="${CSS.escape(k)}"]`,root);if(q){q.classList.add('bad');$('.field-err',q).textContent=errors[k]}});
+      const first=$('.form-q.bad input, .form-q.bad select, .form-q.bad textarea',root);(first||box).focus?.();
+    }
+  };
+}
+
+async function renderMyForms(root){
+  root.innerHTML='<p class="mut sm">Loading your forms…</p>';
+  let mine;
+  try{mine=await api('/api/forms/mine')}catch(e){root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-retry>Try again</button>`;$('[data-form-retry]',root).onclick=()=>renderMyForms(root);return}
+  const open=mine.filter(f=>f.status!=='Submitted').length;
+  setFormsBadge(open);
+  const general=mine.filter(f=>f.kind==='general'),grant=mine.filter(f=>f.kind!=='general');
+  const card=f=>`<div class="card form-card"><div class="row h"><div><h3>${esc(f.title)}</h3>
+      <span class="sm mut">${f.kind==='general'?'Used for every grant you work on. Fill it in once.':`Your role: ${esc(f.team_role||'not set')}${f.due_at?` · Due ${esc(dateOnly(f.due_at))}`:''}`}</span></div>${formTag(f.status)}</div>
+      <div class="send"><button class="btn${f.status==='Submitted'?'':' p'}" type="button" data-open-form="${f.id}">${f.status==='Submitted'?'View':f.status==='Not started'?'Start':'Continue'}</button></div>
+      ${f.kind==='general'?'':`<p class="announce-tag"><span class="tag">${esc(f.opportunity_id||'Announcement')}</span> <span class="sm mut">${esc(f.application_id||'')}${f.application_title?': '+esc(f.application_title):''}</span></p>`}</div>`;
+  root.innerHTML=(general.length?general.map(card).join(''):'')+
+    `<h3 class="sub-h">Forms for grant applications</h3>`+(grant.length?grant.map(card).join(''):'<p class="mut sm card">No grant forms yet. When a PI sends you the questions for an application, they appear here.</p>')+
+    (ME?.role==='pi'?'<p class="sm mut">To add people to an application or send them its questions, go to the Applications tab.</p>':'');
+  $$('[data-open-form]',root).forEach(b=>b.onclick=()=>renderFormPage(root,Number(b.dataset.openForm)));
+}
+
+async function renderFormPage(root,id,back){
+  back=back||(()=>renderMyForms(root));
+  root.innerHTML='<p class="mut sm">Opening the form…</p>';
+  let data;
+  try{data=await api(`/api/forms/assignments/${id}`)}catch(e){root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-back>Back</button>`;$('[data-form-back]',root).onclick=back;return}
+  const a=data.assignment,ro=!data.can_edit;
+  root.innerHTML=`<button class="btn" type="button" data-form-back>← Back to my forms</button>
+    <div class="card"><div class="row h"><div><h3>${esc(a.title)}</h3><span class="sm mut">${a.kind==='general'?'Used for every grant you work on.':`${esc(a.opportunity_id||'')} · ${esc(a.application_id||'')}${a.application_title?': '+esc(a.application_title):''}`}</span></div>${formTag(a.status)}</div>
+    ${Object.keys(data.prefill).length?'<p class="preview-note"><span>Some answers are filled in from forms you completed before. Please check them before you save.</span></p>':''}
+    <div id="form-body"></div>
+    <div class="form-actions" ${ro?'hidden':''}><button class="btn" type="button" data-save>Save draft</button><button class="btn p" type="button" data-submit>Submit</button><span class="sm mut" data-saved role="status"></span></div>
+    ${a.status==='Submitted'&&data.can_edit===false?`<p class="sm mut">Submitted ${esc(when(a.submitted_at))}.</p><div class="send"><button class="btn" type="button" data-reopen>Reopen to make changes</button></div>`:''}</div>`;
+  const body=$('#form-body',root);
+  const form=renderForm(body,data.fields,data.answers,data.prefill,{role:a.team_role||'',readOnly:ro});
+  let leaving=false;
+  $('[data-form-back]',root).onclick=()=>{
+    if(body.dataset.dirty&&!leaving){leaving=true;toast('You have unsaved changes. Press Back again to leave without saving.');return}
+    back()};
+  const status=$('[data-saved]',root);
+  const save=async submit=>{
+    status.textContent=submit?'Submitting…':'Saving…';
+    try{
+      const payload={answers:form.values(),prefilled:form.prefilled()};
+      if(submit)await sendJSON(`/api/forms/assignments/${id}/submit`,'POST',payload);
+      else await sendJSON(`/api/forms/assignments/${id}/answers`,'PUT',payload);
+      form.showErrors({});delete body.dataset.dirty;
+      if(submit){toast('Form submitted');return renderFormPage(root,id,back)}
+      status.textContent='Draft saved.';toast('Draft saved');
+    }catch(e){status.textContent='';form.showErrors(e.errors||{});if(!e.errors)toast(e.message);else $('.form-errors',body).textContent=e.message}
+  };
+  $('[data-save]',root).onclick=()=>save(false);
+  $('[data-submit]',root).onclick=()=>save(true);
+  const reopen=$('[data-reopen]',root);
+  if(reopen)reopen.onclick=async()=>{try{await api(`/api/forms/assignments/${id}/reopen`,{method:'POST'});renderFormPage(root,id,back)}catch(e){toast(e.message)}};
+}
+addEventListener('beforeunload',e=>{if($('#form-body')?.dataset.dirty){e.preventDefault();e.returnValue=''}});
+
+/* Team forms: the application owner's (PI) and SPS's view of one application's forms. */
+async function renderTeamForms(root,appId){
+  root.innerHTML='<p class="mut sm">Loading the team\'s forms…</p>';
+  let o;
+  try{o=await api(`/api/forms/applications/${encodeURIComponent(appId)}/overview`)}catch(e){root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-retry>Try again</button>`;$('[data-form-retry]',root).onclick=()=>renderTeamForms(root,appId);return}
+  const byUser={};o.assignments.forEach(a=>(byUser[a.user_name]=byUser[a.user_name]||[]).push(a));
+  const run=o.runs[0];
+  const tplRow=t=>`<div class="row"><span><strong>${esc(t.title)}</strong><br><span class="sm mut">${t.source==='agent'?'Drafted by the Form Builder (AI). Check before use.':'Ready-made'} · ${t.status==='draft'?'Draft':'Approved'} · sent to ${t.sent_to} ${t.sent_to===1?'person':'people'}</span></span>
+     <span class="send"><button class="btn" type="button" data-review="${t.id}">${t.status==='draft'?'Review':'View'}</button>${t.status==='approved'?`<button class="btn p" type="button" data-form-send="${t.id}">Send to team</button>`:''}</span></div>`;
+  root.innerHTML=`
+    <h3>Team</h3>${o.team_note?`<p class="sm mut">${esc(o.team_note)}</p>`:''}
+    ${o.team.map(p=>{const got=(p.user_name&&byUser[p.user_name])||[];return `<div class="row"><span><span class="tag">${esc(p.role)}</span> <strong>${esc(p.name)}</strong><br><span class="sm mut">${esc(p.institution||'')}${p.user_id?'':' · No app account yet: invite them from Collaboration first'}</span></span>
+      <span>${got.length?got.map(a=>`<button class="btn small" type="button" data-answers="${a.id}">${esc(a.status)}</button>`).join(' '):`<span class="sm mut">${p.user_id?'No form sent yet':'Needs an invitation'}</span>`}</span></div>`}).join('')||'<p class="mut sm">No one is on this application\'s team yet.</p>'}
+    <h3>Forms for this application</h3>
+    ${o.templates.map(tplRow).join('')||'<p class="mut sm">No forms yet.</p>'}
+    <div class="workspace-section"><h4>Create a form from the funding announcement</h4>
+      <p class="sm mut">The Form Builder reads the announcement with the university's own AI model (it stays on the university server) and drafts the questions your team needs to answer. You review and approve the draft before anyone gets it.</p>
+      <div class="form-grid"><label class="field"><span>Announcement file (PDF, web page, Word or text)</span><input class="inp" type="file" id="gen-file" accept=".pdf,.html,.htm,.docx,.txt"></label>
+      <label class="field"><span>Announcement number (optional)</span><input class="inp" id="gen-opp" placeholder="For example RFA-HG-27-007" maxlength="60"></label></div>
+      <div class="send"><button class="btn p" type="button" id="gen-go">Create form with the Form Builder</button></div>
+      <p class="sm" id="gen-status" role="status">${run?esc(run.status==='running'?'The Form Builder is reading an announcement…':run.status==='done'?run.summary:'Last attempt failed: '+(run.error||'')):''}</p>
+    </div>`;
+  const reload=()=>renderTeamForms(root,appId);
+  $$('[data-review]',root).forEach(b=>b.onclick=()=>renderTemplateReview(root,Number(b.dataset.review),reload));
+  $$('[data-answers]',root).forEach(b=>b.onclick=()=>renderAnswers(root,appId,Number(b.dataset.answers),reload));
+  $$('[data-form-send]',root).forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{const r=await sendJSON(`/api/forms/applications/${encodeURIComponent(appId)}/send`,'POST',{template_id:Number(b.dataset.formSend)});
+      toast(r.sent_to.length?`Sent to ${r.sent_to.length} ${r.sent_to.length===1?'person':'people'}`:'Everyone with an account already has it');
+      if(r.needs_an_invitation.length)toast(`Invite first: ${r.needs_an_invitation.join(', ')}`);
+      const page=root.closest('#p-forms');page?renderMyForms(page):reload()}   // the PI may have just sent themselves a form
+    catch(e){toast(e.message);b.disabled=false}});
+  const st=$('#gen-status',root);
+  const poll=async id=>{
+    try{const r=await api(`/api/forms/agent/runs/${id}`);
+      if(r.status==='running'){st.textContent=`The Form Builder is reading the announcement with ${r.model}. This can take a minute or two…`;setTimeout(()=>root.isConnected&&poll(id),3000);return}
+      if(r.status==='done'){toast('Draft form ready to review');return renderTemplateReview(root,r.template_id,reload)}
+      st.innerHTML=`<span class="err">${esc(r.error||'The Form Builder could not finish.')}</span>`;$('#gen-go',root).disabled=false}
+    catch(e){st.textContent=e.message;$('#gen-go',root).disabled=false}};
+  if(run&&run.status==='running')poll(run.id);
+  $('#gen-go',root).onclick=async()=>{
+    const file=$('#gen-file',root).files[0],fd=new FormData();
+    if(file)fd.set('file',file);fd.set('opportunity_id',$('#gen-opp',root).value.trim());
+    $('#gen-go',root).disabled=true;st.textContent='Starting…';
+    try{const r=await api(`/api/forms/applications/${encodeURIComponent(appId)}/generate`,{method:'POST',body:fd});poll(r.agent_run_id)}
+    catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`;$('#gen-go',root).disabled=false}};
+}
+
+/* ---------- Applications (PI): start an application from its funding announcement and manage its team ----------
+   The team list is the grants database's (the same one the chat and Collaboration use): /api/forms/... in backend/team.py. */
+const TEAM_STATUS={answered:['Answered','Approved'],started:['Started','In review by SPS'],not_started:['Not started','Incomplete'],not_sent:['Not sent yet','Waiting'],needs_account:['Needs an invitation','Waiting']};
+const appsView={mode:'list',id:null};
+const appsError=(root,e,again)=>{root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-retry>Try again</button>`;$('[data-form-retry]',root).onclick=again};
+async function renderApps(root){
+  if(appsView.mode==='new')return renderNewApp(root);
+  if(appsView.mode==='app'&&appsView.id)return renderAppPage(root,appsView.id);
+  if(appsView.mode==='fill'&&appsView.id){root.innerHTML='<button class="btn" type="button" data-form-back>← Your applications</button><section class="fill-sec card" aria-labelledby="fill-h" id="fill-panel"></section>';
+    $('[data-form-back]',root).onclick=()=>{appsView.mode='list';renderApps(root)};return renderFillPanel($('#fill-panel',root),appsView.id)}
+  root.innerHTML='<p class="mut sm">Loading your applications…</p>';
+  let list;
+  try{list=await api('/api/forms/my-applications')}catch(e){return appsError(root,e,()=>renderApps(root))}
+  const soon=d=>d&&(new Date(d+'T12:00:00')-Date.now())<14*864e5;
+  const team=a=>a.reading?'Reading the announcement…':a.team_size<=1?'Add your team':a.answered===a.team_size?`All ${a.team_size} answered`:`${a.answered} of ${a.team_size} have answered`;
+  const others=list.filter(a=>!a.mine);list=list.filter(a=>a.mine);
+  const helping=others.length?`<h3 class="sub-h">Applications you're helping with</h3><ul class="app-list">${others.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'')}${a.owner_name?' · PI: '+esc(a.owner_name):''}${a.my_role?' · You: '+esc(a.my_role):''}</span></div>
+      <div><span class="sm mut">Your part due</span><br><strong${soon(a.dates.team_due)?' class="due-soon"':''}>${a.dates.team_due?esc(dateOnly(a.dates.team_due)):'Not set yet'}</strong></div>
+      <div><span class="sm mut">Your items</span><br><strong>${a.my_done} of ${a.my_items} done</strong></div>
+      <span class="send"><button class="btn" type="button" data-go-req>See your items<span class="sr-only"> for ${esc(a.title)}</span></button><button class="btn" type="button" data-fill-mine="${esc(a.id)}">Fill my forms<span class="sr-only"> for ${esc(a.title)}</span></button></span></li>`).join('')}</ul>`:'';
+  root.innerHTML=`<div class="apps-head"><div><h2 class="page-h">Your applications</h2><p class="mut">Each application starts from one funding announcement. Open one to see its team and deadlines.</p></div>
+    <button class="btn p big" type="button" data-new-app>Start a new application</button></div>
+    ${list.length?`<ul class="app-list">${list.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'No announcement added yet')}</span></div>
+      <div><span class="sm mut">Due to SPS</span><br><strong${soon(a.dates.sps_internal)?' class="due-soon"':''}>${a.dates.sps_internal?esc(dateOnly(a.dates.sps_internal)):'Not set yet'}</strong></div>
+      <div><span class="sm mut">Team</span><br><strong${team(a)==='Add your team'?' class="due-soon"':''}>${esc(team(a))}</strong></div>
+      <button class="btn" type="button" data-open-app="${esc(a.id)}">Open<span class="sr-only"> ${esc(a.title)}</span></button></li>`).join('')}</ul>`
+      :'<p class="card mut">No applications of your own yet. Start one from the funding announcement you are applying to.</p>'}${helping}<div id="archived-apps"></div>`;
+  $('[data-new-app]',root).onclick=()=>{appsView.mode='new';renderApps(root)};
+  $$('[data-go-req]',root).forEach(b=>b.onclick=()=>{pi.tab='req';drawPI()});
+  $$('[data-fill-mine]',root).forEach(b=>b.onclick=()=>{appsView.mode='fill';appsView.id=b.dataset.fillMine;renderApps(root)});
+  renderArchived($('#archived-apps',root),()=>renderApps(root));
+  $$('[data-open-app]',root).forEach(b=>b.onclick=()=>{appsView.mode='app';appsView.id=b.dataset.openApp;renderApps(root)});
+}
+
+async function renderArchived(box,refresh){
+  let list;try{list=await api('/api/forms/archived-applications')}catch(e){return}
+  if(!list.length){box.innerHTML='';return}
+  box.innerHTML=`<details class="archived"><summary>Archived applications (${list.length})</summary>
+    <p class="sm mut">Hidden from every list, checklist and calendar. Restore one to bring it back, or delete it for good.</p>
+    <ul class="app-list">${list.map(a=>`<li class="arch-row"><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.id)}, archived ${esc(dateOnly(a.archived_at.slice(0,10)))}</span></div>
+      <span class="send"><button class="btn" type="button" data-restore="${esc(a.id)}">Restore</button><button class="btn danger" type="button" data-del-open="${esc(a.id)}" aria-expanded="false">Delete for good</button></span>
+      <form class="del-confirm" data-del-form="${esc(a.id)}" hidden novalidate><p class="sm"><strong>This can't be undone.</strong> It deletes the application, the team's forms and answers, the checklist, its documents and uploaded files, and its team list.</p>
+        <label class="field"><span>Type the application's name to confirm</span><span class="sm mut">${esc(a.title)}</span><input class="inp" autocomplete="off" data-del-name></label>
+        <div class="send"><button class="btn danger" type="submit">Delete for good</button><button class="btn" type="button" data-del-cancel>Cancel</button></div><p class="sm" role="status"></p></form></li>`).join('')}</ul></details>`;
+  $$('[data-restore]',box).forEach(b=>b.onclick=async()=>{b.disabled=true;
+    try{await api(`/api/forms/applications/${encodeURIComponent(b.dataset.restore)}/restore`,{method:'POST'});toast('Application restored');loadChecklist();loadDeadlines();refresh()}catch(e){toast(e.message);b.disabled=false}});
+  $$('[data-del-open]',box).forEach(b=>b.onclick=()=>{const f=$(`[data-del-form="${b.dataset.delOpen}"]`,box);f.hidden=!f.hidden;b.setAttribute('aria-expanded',String(!f.hidden));if(!f.hidden)$('[data-del-name]',f).focus()});
+  $$('[data-del-cancel]',box).forEach(b=>b.onclick=()=>{const f=b.closest('form');f.hidden=true;$(`[data-del-open="${f.dataset.delForm}"]`,box).setAttribute('aria-expanded','false')});
+  $$('[data-del-form]',box).forEach(f=>f.onsubmit=async e=>{e.preventDefault();const st=$('[role=status]',f),go=$('button[type=submit]',f);
+    const name=$('[data-del-name]',f).value.trim();
+    if(!name){st.innerHTML='<span class="err">Type the name first.</span>';return}
+    go.disabled=true;
+    try{await sendJSON(`/api/forms/applications/${encodeURIComponent(f.dataset.delForm)}/delete`,'POST',{confirm_title:name});toast('Application deleted');refresh()}
+    catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`;go.disabled=false}});
+}
+
+function renderNewApp(root){
+  const back=()=>{appsView.mode='list';renderApps(root)};
+  root.innerHTML=`<button class="btn" type="button" data-form-back>← Your applications</button>
+    <div class="narrow"><h2 class="page-h">Start a new application</h2>
+    <p class="mut">Add the funding announcement you're applying to. We read it to set up your checklist, deadlines and the questions for your team.</p>
+    <form class="card stack" id="na-form" novalidate>
+      <label class="field"><span>Funding announcement</span><span class="sm mut">PDF, web page, Word or text file</span><input class="inp" type="file" id="na-file" accept=".pdf,.html,.htm,.docx,.txt"></label>
+      <label class="field"><span>Application name (optional)</span><span class="sm mut">Leave it empty to use the announcement's title.</span><input class="inp" id="na-name" maxlength="200"></label>
+      <div><h3>What happens next</h3><ol class="steps"><li>Your checklist and deadlines appear in a minute or two.</li><li>You add the people working on this grant.</li><li>Each person gets their own checklist and a short set of questions.</li></ol></div>
+      <div class="send"><button class="btn p" type="submit">Start application</button><button class="btn" type="button" data-cancel>Cancel</button></div>
+      <p class="sm" role="status" id="na-status"></p></form></div>`;
+  $('[data-form-back]',root).onclick=back;$('[data-cancel]',root).onclick=back;
+  $('#na-form',root).onsubmit=async e=>{
+    e.preventDefault();
+    const file=$('#na-file',root).files[0],st=$('#na-status',root),go=$('button[type=submit]',root);
+    if(!file){st.innerHTML='<span class="err">Choose the announcement file first.</span>';$('#na-file',root).focus();return}
+    const fd=new FormData();fd.set('file',file);fd.set('title',$('#na-name',root).value.trim());
+    go.disabled=true;st.textContent='Starting…';
+    try{const r=await api('/api/forms/applications',{method:'POST',body:fd});
+      MY_APPS=null;toast('Application started');appsView.mode='app';appsView.id=r.application_id;renderApps(root)}
+    catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`;go.disabled=false}};
+}
+
+async function renderAppPage(root,id,ready){
+  const back=()=>{appsView.mode='list';renderApps(root)},reload=()=>renderAppPage(root,id);
+  let p=ready;
+  if(!p){root.innerHTML='<p class="mut sm">Loading…</p>';
+    try{p=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return appsError(root,e,reload)}}
+  const seen=JSON.stringify(p);
+  const a=p.application,d=p.dates,q=p.questions,run=p.run;
+  const reading=run&&run.status==='running',failed=run&&run.status==='failed';
+  const today=new Date().toISOString().slice(0,10);
+  const near=v=>v&&v>=today&&(new Date(v+'T12:00:00')-Date.now())<3*864e5;
+  const points=[[today,'Today'],[d.team_due,"Team's part due"],[d.sps_internal,'Due to SPS'],[d.sponsor_due,'Due to sponsor']].filter(x=>x[0]);
+  const waiting=p.team.filter(t=>t.status==='not_sent');
+  const names=waiting.map(t=>t.name);
+  const status=t=>{const s=TEAM_STATUS[t.status]||[t.status,''];return `<span class="tag" data-status="${s[1]}">${esc(s[0])}</span>`};
+  root.innerHTML=`<button class="btn" type="button" data-form-back>← Your applications</button>
+    <h2 class="app-h">${esc(a.title)}</h2><p class="mut">${a.opportunity_id?'Applying to '+esc(a.opportunity_id):reading?'Reading the funding announcement':'No funding announcement added yet'}</p>
+    ${reading?'<p class="card" role="status">Reading the announcement. Your checklist, deadlines and the questions for your team appear in a minute or two.</p>':''}
+    ${failed?`<p class="card err">${esc(run.error||'The announcement could not be read.')}</p>`:''}
+    ${d.sponsor_due?`<ol class="dateline card" aria-label="Key dates">${points.map(([v,label],i)=>`<li class="${i===0?'now':near(v)&&i?'near':''}"><strong>${esc(label)}</strong><span class="sm mut">${i===0?esc(dateOnly(v)):esc(dateOnly(v))}</span></li>`).join('')}</ol>`:''}
+    ${!a.opportunity_id&&!reading?`<div class="card stack"><h3>Add the funding announcement</h3><p class="sm mut">It sets up the checklist, deadlines and the questions for your team.</p>
+      <label class="field"><span>Announcement file</span><input class="inp" type="file" id="ap-file" accept=".pdf,.html,.htm,.docx,.txt"></label>
+      <div class="send"><button class="btn p" type="button" data-read>Add announcement</button></div><p class="sm" role="status" id="ap-status"></p></div>`:''}
+    <section class="team-sec" aria-labelledby="team-h"><div class="apps-head"><div><h3 id="team-h" class="sec-h">Team</h3><p class="mut sm">The people working on this grant. Each person gets their own checklist and questions.</p></div>
+      ${p.team_editable?'<button class="btn" type="button" data-add-open aria-expanded="false" aria-controls="add-person">+ Add a person</button>':''}</div>
+      ${p.team_editable?'':'<p class="sm mut">The team list can\'t be changed here right now. It works on the university server.</p>'}
+      <div class="card flush">
+        <div id="add-person" class="add-person" hidden><label class="field"><span>Find a person</span><span class="sm mut">Search by name, department or institution</span><input class="inp" id="ap-q" type="search" autocomplete="off"></label><div id="ap-results" aria-live="polite"></div>
+          <div class="send"><button class="btn" type="button" data-add-close>Close</button></div></div>
+        <div class="table-wrap"><table class="team-table"><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Their questions</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+        ${p.team.map(t=>`<tr><td><strong>${esc(t.name||'')}</strong><br><span class="sm mut">${esc(t.institution||'')}</span></td><td>${esc(t.role)}</td><td>${status(t)}</td>
+          <td class="acts">${t.status==='answered'||t.status==='started'?`<button class="btn small" type="button" data-answers="${t.assignment_id}">View answers</button>`:''}
+          ${t.is_owner?'<span class="sm mut">You</span>':p.team_editable&&t.person_id?`<button class="btn small danger" type="button" data-remove="${esc(t.person_id)}" aria-label="Remove ${esc(t.name)}">Remove</button>`:''}</td></tr>`).join('')}
+        </tbody></table></div></div></section>
+    ${q?`<section class="card q-sec" aria-labelledby="q-h"><div><h3 id="q-h" class="sec-h">Questions for your team</h3>
+        <p class="mut">${q.count} short questions this announcement needs answered, like each person's role and time on the project. <button class="link" type="button" data-see-q>See the questions</button></p>
+        <p><strong>${waiting.length?esc(names.join(', ').replace(/, ([^,]*)$/,' and $1'))+(waiting.length===1?" hasn't":" haven't")+' been sent them yet.':'Everyone on the team with an account has their questions.'}</strong></p></div>
+        ${waiting.length?`<button class="btn p big" type="button" data-send-q>Send questions to ${waiting.length} ${waiting.length===1?'person':'people'}</button>`:''}</section>`
+      :a.opportunity_id&&!reading?'<p class="card mut">The questions for your team will appear here once the announcement has been read.</p>':''}
+    <section class="fill-sec card" aria-labelledby="fill-h" id="fill-panel"></section>
+    <section class="archive-sec" aria-labelledby="arch-h"><h3 id="arch-h" class="sec-h">Archive</h3>
+      <p class="sm mut">Archiving hides this application from every list, checklist and calendar, for you and your team. Nothing is deleted, and you can restore it from Archived applications.</p>
+      <button class="btn" type="button" data-archive-open aria-expanded="false">Archive this application</button>
+      <div data-archive-confirm hidden class="send"><span class="sm">Archive it now?</span><button class="btn p" type="button" data-archive>Archive</button><button class="btn" type="button" data-archive-cancel>Cancel</button></div></section>`;
+  $('[data-form-back]',root).onclick=back;
+  renderFillPanel($('#fill-panel',root),id,{canUpload:true});
+  const ao=$('[data-archive-open]',root),ac=$('[data-archive-confirm]',root);
+  ao.onclick=()=>{ac.hidden=false;ao.hidden=true;$('[data-archive]',root).focus()};
+  $('[data-archive-cancel]',root).onclick=()=>{ac.hidden=true;ao.hidden=false;ao.focus()};
+  $('[data-archive]',root).onclick=async e=>{e.target.disabled=true;
+    try{await api(`/api/forms/applications/${encodeURIComponent(id)}/archive`,{method:'POST'});toast('Application archived');loadChecklist();loadDeadlines();back()}
+    catch(err){toast(err.message);e.target.disabled=false}};
+  if(reading){   /* while the announcement is read: check quietly, and redraw only when something changed (no flashing) */
+    const poll=async()=>{if(!root.isConnected||appsView.mode!=='app'||appsView.id!==id)return;
+      let next;try{next=await api(`/api/forms/applications/${encodeURIComponent(id)}/page`)}catch(e){return setTimeout(poll,8000)}
+      if(!root.isConnected||appsView.mode!=='app'||appsView.id!==id)return;
+      const busy=$('#add-person',root)&&!$('#add-person',root).hidden;   /* don't close the search while someone is using it */
+      if(JSON.stringify(next)===seen||busy)return setTimeout(poll,5000);
+      if(!(next.run&&next.run.status==='running')){loadChecklist();loadDeadlines();}
+      renderAppPage(root,id,next)};
+    setTimeout(poll,5000)}
+  const read=$('[data-read]',root);
+  if(read)read.onclick=async()=>{const f=$('#ap-file',root).files[0],st=$('#ap-status',root);
+    if(!f){st.innerHTML='<span class="err">Choose the announcement file first.</span>';return}
+    const fd=new FormData();fd.set('file',f);read.disabled=true;st.textContent='Starting…';
+    try{await api(`/api/forms/applications/${encodeURIComponent(id)}/generate`,{method:'POST',body:fd});reload()}
+    catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`;read.disabled=false}};
+  $$('[data-answers]',root).forEach(b=>b.onclick=()=>renderAnswers(root,id,Number(b.dataset.answers),reload));
+  $$('[data-remove]',root).forEach(b=>b.onclick=async()=>{b.disabled=true;
+    try{const r=await api(`/api/forms/applications/${encodeURIComponent(id)}/team/${encodeURIComponent(b.dataset.remove)}`,{method:'DELETE'});
+      toast('Removed from the team');loadChecklist();reload()}catch(e){toast(e.message);b.disabled=false}});
+  const see=$('[data-see-q]',root);if(see)see.onclick=()=>renderTemplateReview(root,q.template_id,reload,{plain:true});
+  const sendQ=$('[data-send-q]',root);
+  if(sendQ)sendQ.onclick=async()=>{sendQ.disabled=true;
+    try{const r=await sendJSON(`/api/forms/applications/${encodeURIComponent(id)}/send`,'POST',{template_id:q.template_id,approve_draft:true});
+      toast(r.sent_to.length?`Questions sent to ${r.sent_to.length} ${r.sent_to.length===1?'person':'people'}`:'Everyone already has them');
+      loadFormsBadge();reload()}catch(e){toast(e.message);sendQ.disabled=false}};
+  const panel=$('#add-person',root),opener=$('[data-add-open]',root);
+  if(!opener)return;
+  const onTeam=new Set(p.team.map(t=>t.person_id).filter(Boolean));
+  const search=async()=>{const box=$('#ap-results',root);
+    try{const found=(await api('/api/forms/people?q='+encodeURIComponent($('#ap-q',root).value.trim()))).filter(x=>!onTeam.has(x.id));
+      box.innerHTML=found.length?found.map(x=>`<div class="row person-row"><span><strong>${esc(x.name)}</strong><br><span class="sm mut">${esc([x.title,x.department,x.institution].filter(Boolean).join(', '))}</span></span>
+        <span class="send"><label class="sr-only" for="role-${esc(x.id)}">Role for ${esc(x.name)}</label><select class="inp" id="role-${esc(x.id)}">${x.can_be_pi?'<option>PI</option>':''}<option selected>Co-Investigator</option><option>Collaborator</option></select>
+        <button class="btn p" type="button" data-add="${esc(x.id)}">Add</button></span></div>`).join(''):'<p class="sm mut">No one else matches. Everyone you can add is in the people list the assistant also uses.</p>';
+      $$('[data-add]',box).forEach(b=>b.onclick=async()=>{b.disabled=true;
+        try{const r=await sendJSON(`/api/forms/applications/${encodeURIComponent(id)}/team`,'POST',{person_id:b.dataset.add,role:$('#role-'+b.dataset.add,box).value});
+          toast(r.message);loadChecklist();reload()}catch(e){toast(e.message);b.disabled=false}});
+    }catch(e){box.innerHTML=`<p class="err">${esc(e.message)}</p>`}};
+  let timer;
+  opener.onclick=()=>{panel.hidden=false;opener.setAttribute('aria-expanded','true');$('#ap-q',root).focus();search()};
+  $('[data-add-close]',root).onclick=()=>{panel.hidden=true;opener.setAttribute('aria-expanded','false');opener.focus()};
+  $('#ap-q',root).oninput=()=>{clearTimeout(timer);timer=setTimeout(search,250)};
+}
+
+/* ---------- Fill forms from saved answers (backend/fill.py, judge/doc_filler.py) ---------- */
+const FILL_STATUS={filled:'Filled',needs_you:'Needs you',signature:'Signature: left blank',not_applicable:'Not needed'};
+async function renderFillPanel(box,appId,{canUpload=false}={}){
+  box.innerHTML='<p class="mut sm">Loading forms…</p>';
+  let d;try{d=await api(`/api/fill/applications/${encodeURIComponent(appId)}/documents`)}catch(e){box.innerHTML=`<p class="err">${esc(e.message)}</p>`;return}
+  const people=d.team.filter(p=>p.name);
+  const opts=people.map(p=>`<option value="${esc(p.person_id||'')}|${p.user_id||''}">${esc(p.name)}${p.role?' ('+esc(p.role)+')':''}</option>`).join('');
+  box.innerHTML=`<h3 id="fill-h" class="sec-h">Fill forms from saved answers</h3>
+    <p class="mut sm">The app fills what it can from people's form answers and the institution's administrator data. You get a draft to check; signatures, amounts and dates of signing are left for a person.</p>
+    ${canUpload?`<form class="fill-up" novalidate><label class="field"><span>Add a fillable PDF form</span><input class="inp" type="file" accept=".pdf" data-fill-file></label><button class="btn" type="submit">Add form</button><span class="sm" role="status" data-fill-up-status></span></form>`:''}
+    ${d.documents.length?`<ul class="fill-list">${d.documents.map(doc=>`<li><div><strong>${esc(doc.name)}</strong><br><span class="sm mut">${doc.known_form?'Known form: '+esc(doc.known_form)+', filled in seconds':`New form, ${doc.fields} fields: matched by the AI model, about ${Math.max(1,Math.ceil(doc.fields/25))} minute(s)`}</span></div>
+      <span class="send"><label class="sr-only" for="fill-who-${doc.id}">Fill for</label><select class="inp" id="fill-who-${doc.id}">${opts}</select><button class="btn p" type="button" data-fill="${doc.id}">Fill</button></span>
+      <p class="sm" role="status" data-fill-status="${doc.id}"></p></li>`).join('')}</ul>`
+      :'<p class="sm mut">No fillable PDF forms on this application yet.'+(canUpload?' Add one above.':' Ask the PI to add the form.')+'</p>'}
+    ${d.fills.length?`<h4 class="sub-h">Drafts</h4><ul class="fill-list">${d.fills.map(f=>`<li><div><strong>${esc(f.for_person||'')}</strong>: filled ${f.filled} of ${f.total} fields, ${f.needs_you} need a person<br><span class="sm mut">${esc(f.tier||'')}${f.form_id?'':''}, ${esc(dateOnly((f.created_at||'').slice(0,10)))}</span></div>
+      <span class="send"><a class="btn" href="/api/fill/filled/${f.id}/file" target="_blank" rel="noopener">Open draft</a><button class="btn" type="button" data-fill-report="${f.id}" aria-expanded="false">Field by field</button></span>
+      <div class="fill-report" data-report-box="${f.id}" hidden>${fillReport(f.report)}</div></li>`).join('')}</ul>`:''}`;
+  $$('[data-fill-report]',box).forEach(b=>b.onclick=()=>{const r=$(`[data-report-box="${b.dataset.fillReport}"]`,box);r.hidden=!r.hidden;b.setAttribute('aria-expanded',String(!r.hidden))});
+  const up=$('.fill-up',box);
+  if(up)up.onsubmit=async e=>{e.preventDefault();const f=$('[data-fill-file]',box).files[0],st=$('[data-fill-up-status]',box);
+    if(!f){st.innerHTML='<span class="err">Choose a PDF first.</span>';return}
+    const fd=new FormData();fd.set('application_id',appId);fd.set('name',f.name.replace(/\.pdf$/i,''));fd.set('category','Blank form');fd.set('file',f);
+    st.textContent='Adding…';try{await api('/api/collaboration/documents',{method:'POST',body:fd});renderFillPanel(box,appId,{canUpload})}catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`}};
+  $$('[data-fill]',box).forEach(b=>b.onclick=async()=>{const id=b.dataset.fill,st=$(`[data-fill-status="${id}"]`,box);
+    const [person_id,user_id]=$('#fill-who-'+id,box).value.split('|');
+    b.disabled=true;st.textContent='Filling…';
+    try{const r=await sendJSON(`/api/fill/applications/${encodeURIComponent(appId)}/documents/${id}`,'POST',person_id?{person_id}:{user_id:Number(user_id)});
+      const poll=async()=>{if(!box.isConnected)return;let s;try{s=await api(`/api/fill/runs/${r.run_id}`)}catch(e){return setTimeout(poll,5000)}
+        if(s.status==='running'){st.textContent='Filling… (the AI model is matching fields)';return setTimeout(poll,3000)}
+        if(s.status==='failed'){st.innerHTML=`<span class="err">${esc(s.error||'Filling failed.')}</span>`;b.disabled=false;return}
+        toast('Draft ready');renderFillPanel(box,appId,{canUpload})};
+      setTimeout(poll,1200)}catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`;b.disabled=false}});
+}
+function fillReport(rows){
+  const order={needs_you:0,signature:1,filled:2,not_applicable:3},na=rows.filter(r=>r.status==='not_applicable').length;
+  return `${na?`<p class="sm mut">${na} fields that don't apply to this application are not listed.</p>`:''}<table class="team-table"><thead><tr><th scope="col">Field</th><th scope="col">Result</th><th scope="col">Value or reason</th></tr></thead><tbody>
+    ${[...rows].filter(r=>r.status!=='not_applicable').sort((a,b)=>order[a.status]-order[b.status]).map(r=>`<tr><td>${esc(r.label||r.field)}<br><span class="sm mut">page ${r.page}</span></td>
+      <td><span class="tag" data-status="${r.status==='filled'?'Approved':r.status==='needs_you'?'Waiting':'Incomplete'}">${esc(FILL_STATUS[r.status]||r.status)}</span></td>
+      <td>${r.status==='filled'?esc(r.value||'')+(r.source?`<br><span class="sm mut">from ${esc(r.source)}</span>`:''):esc(r.reason||'')}</td></tr>`).join('')}</tbody></table>`;
+}
+
+async function renderAnswers(root,appId,id,back){
+  root.innerHTML='<p class="mut sm">Loading…</p>';
+  try{
+    const d=await api(`/api/forms/applications/${encodeURIComponent(appId)}/assignments/${id}/answers`);
+    root.innerHTML=`<button class="btn" type="button" data-form-back>← Back</button><h3>${esc(d.assignment.user_name)}: ${esc(d.assignment.title)}</h3><p class="sm mut">${esc(d.assignment.team_role||'')} · ${esc(d.assignment.status)}${d.assignment.submitted_at?' '+esc(when(d.assignment.submitted_at)):''}. Read only.</p><div id="ans-body"></div>`;
+    renderForm($('#ans-body',root),d.fields,d.answers,{},{role:d.assignment.team_role||'',readOnly:true});
+  }catch(e){root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-back>Back</button>`}
+  $('[data-form-back]',root).onclick=back;
+}
+
+async function renderTemplateReview(root,id,back,opts={}){
+  root.innerHTML='<p class="mut sm">Loading the draft…</p>';
+  let t;
+  try{t=await api(`/api/forms/templates/${id}`)}catch(e){root.innerHTML=`<p class="err">${esc(e.message)}</p><button class="btn" type="button" data-form-back>Back</button>`;$('[data-form-back]',root).onclick=back;return}
+  const draft=t.status==='draft',flags=t.rules.filter(r=>r.flag);
+  root.innerHTML=`<button class="btn" type="button" data-form-back>← Back</button>
+    ${opts.plain?`<h3>Questions for your team</h3><p class="sm mut">${draft?'Not sent to anyone yet.':'Sent to '+t.sent_to+' '+(t.sent_to===1?'person':'people')+'.'}</p>`:`<div class="row h"><div><h3>${esc(t.title)}</h3><span class="sm mut">${t.source==='agent'?`Drafted by the Form Builder (${esc(t.model||'AI')}).`:'Ready-made form.'} ${draft?'Draft: no one has received it.':'Approved.'}</span></div><span class="tag">${draft?'Draft':'Approved'}</span></div>`}
+    ${opts.plain?`<p class="sm mut">Each question shows the sentence from the announcement it comes from.${draft?' Remove any that don\'t belong before you send them.':''}</p>`:t.source==='agent'?`<p class="preview-note"><span><strong>AI suggestion. Check before use.</strong> Every question below comes with the sentence from the announcement it is based on. Remove anything that doesn't belong, then approve.</span></p>`:''}
+    ${flags.length?`<div class="card"><h4>Please check (${flags.length})</h4>${flags.map(r=>`<div class="row"><span><strong>${esc(r.catalog_key.replaceAll('_',' '))}</strong>: ${esc(r.flag)}<br><span class="sm mut">"${esc(r.source_quote)}"</span></span></div>`).join('')}</div>`:''}
+    ${t.requirements.length?`<details class="workspace-section"><summary><span>What the Form Builder found in the announcement (${t.requirements.length})</span></summary>${t.requirements.map(r=>`<div class="row"><span>${r.quote_found?'✓':'<strong>Quote not found, ignored:</strong>'} ${esc(r.requirement)} <span class="sm mut">(Section ${esc(r.section)})</span><br><span class="sm mut">"${esc(r.source_quote)}"</span></span></div>`).join('')}</details>`:''}
+    <h4>The questions (${t.fields.filter(f=>f.type!=='info').length})</h4><div id="tpl-body"></div>
+    <div class="form-actions">${draft&&!opts.plain?'<button class="btn p" type="button" data-approve>Approve this form</button>':''}${t.kind!=='general'&&t.sent_to===0&&!opts.plain?'<button class="btn" type="button" data-retire>Delete draft</button>':''}</div>`;
+  $('[data-form-back]',root).onclick=back;
+  renderForm($('#tpl-body',root),t.fields,{},{},{role:'PI',preview:true,onRemove:draft?async i=>{
+    const fields=t.fields.filter((_,j)=>j!==i);
+    try{await sendJSON(`/api/forms/templates/${id}`,'PUT',{fields});toast('Question removed');renderTemplateReview(root,id,back,opts)}catch(e){toast(e.message)}}:null});
+  const ap=$('[data-approve]',root);
+  if(ap)ap.onclick=async()=>{try{await api(`/api/forms/templates/${id}/approve`,{method:'POST'});toast('Form approved. You can send it to the team now.');back()}catch(e){toast(e.message)}};
+  const rt=$('[data-retire]',root);
+  if(rt)rt.onclick=async()=>{try{await api(`/api/forms/templates/${id}/retire`,{method:'POST'});toast('Draft deleted');back()}catch(e){toast(e.message)}};
+}
+
+/* SPS: every draft waiting for review. */
+async function renderTemplateQueue(root){
+  root.innerHTML='<h2>Form templates to review</h2><p class="mut sm">Forms the Form Builder drafted from funding announcements. Nothing is sent until someone approves it.</p><div id="tpl-list"><p class="mut sm">Loading…</p></div>';
+  try{
+    const list=await api('/api/forms/templates?status=draft');
+    $('#tpl-list',root).innerHTML=list.map(t=>`<button class="item" type="button" data-tpl="${t.id}"><strong>${esc(t.title)}</strong><br><span class="sm mut">${esc(t.application_id||'')} · drafted ${esc(when(t.created_at))}</span><br><span class="tag">Draft</span></button>`).join('')||'<p class="mut sm">Nothing to review right now.</p>';
+    $$('[data-tpl]',root).forEach(b=>b.onclick=()=>renderTemplateReview(root,Number(b.dataset.tpl),()=>renderTemplateQueue(root)));
+  }catch(e){$('#tpl-list',root).innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+
+cal($('#p-cal'));   // empty until boot() loads the real deadlines after sign-in
 
 /* ---------- Staff page (SPS and Laura) ---------- */
 const st={top:'req',inner:'ov',sel:null,filt:'All',apps:[]};
-const sChat=makeChat('chat-staff','Does the budget match the justification?','[The assistant will provide a document-grounded answer here.]');
+const sChat=makeChat('chat-staff','👋 Hi! How can I help you today? Ask about any application, who has sent their CV, budgets, compliance or deadlines.');
 $('#s-chat').append(sChat);
 
 async function setApplicationStatus(status){
@@ -513,10 +1089,12 @@ async function renderStaff(){
     const selected=st.apps.find(a=>a.id===st.sel)||st.apps[0]||null;
     st.sel=selected?.id||null;
 
-    drawTabs($('#s-tabs'),[['req','Applications'],['dl','Deadlines']],st.top,id=>{st.top=id;renderStaff()},id=>'sn-'+id);
+    drawTabs($('#s-tabs'),[['req','Applications'],['tpl','Form templates'],['dl','Deadlines']],st.top,id=>{st.top=id;renderStaff()},id=>'sn-'+id);
     $('#sn-req').hidden=st.top!=='req';
     $('#sn-dl').hidden=st.top!=='dl';
-    if(st.top==='dl'){stopLive('view-staff');cal($('#s-cal'));sChat.setAbout('Deadlines');return}
+    $('#sn-tpl').hidden=st.top!=='tpl';
+    if(st.top==='dl'){stopLive('view-staff');cal($('#s-cal'));loadDeadlines();sChat.setAbout('Deadlines');return}
+    if(st.top==='tpl'){stopLive('view-staff');renderTemplateQueue($('#s-tpl'));sChat.setAbout('Form templates');return}
     if(!selected){
       $('#s-count').textContent='0';
       $('#s-chips').innerHTML='';
@@ -546,7 +1124,7 @@ async function renderStaff(){
     $('#s-subtitle').textContent=`${selected.id}, investigator ${selected.owner_name||selected.owner_login_id||'not listed'}`;
     $('#s-status').textContent=statusLabel(selected.status);$('#s-status').dataset.status=selected.status;
     $('#s-chg').disabled=false;$('#s-ok').disabled=false;
-    drawTabs($('#s-inner'),[['ov','Overview'],['docs','Documents',selected.document_count||null],['col','Collaboration'],['act','Activity']],st.inner,id=>{st.inner=id;renderStaff()},()=>'s-panel');
+    drawTabs($('#s-inner'),[['ov','Overview'],['docs','Documents',selected.document_count||null],['forms','Forms'],['col','Collaboration'],['act','Activity']],st.inner,id=>{st.inner=id;renderStaff()},()=>'s-panel');
     sChat.setAbout(selected.title||selected.id);
     if(st.inner!=='col')stopLive('view-staff');
 
@@ -568,6 +1146,9 @@ async function renderStaff(){
       const docsRoot=$('#s-doc-list',panel);
       docsRoot.innerHTML=docs.map(d=>`<button class="item" data-open-doc="${d.id}"><strong>${esc(d.name)}</strong><br><span class="sm mut">${esc(d.category)}, version ${d.current_version}</span><br><span class="tag">${esc(d.status)}</span></button>`).join('')||'<p class="mut sm">No documents have been uploaded for this application yet.</p>';
       $$('[data-open-doc]',docsRoot).forEach(b=>b.onclick=()=>{st.docId=Number(b.dataset.openDoc);st.inner='col';renderStaff()});
+    }else if(st.inner==='forms'){
+      panel.innerHTML='<div class="card" id="s-forms1"></div>';
+      await renderTeamForms($('#s-forms1'),selected.id);
     }else if(st.inner==='col'){
       panel.innerHTML='<div class="card" id="s-col1"></div>';
       await liveCollaboration($('#s-col1'),'SPS',selected.id,st.docId||null);
@@ -615,8 +1196,10 @@ async function boot(){
   try{const r=await fetch('/api/me',{credentials:'same-origin'});ME=r.ok?await r.json():null}catch(e){ME=null}
   route();
   if(!ME)return;
+  refreshTeams();
+  loadDeadlines();
   if(ME.role==='sps')renderStaff();
-  else{drawPI();piCol()}
+  else{drawPI();piCol();loadFormsBadge();loadChecklist()}
 }
 async function signOut(){
   Object.keys(LIVE).forEach(stopLive);
