@@ -305,6 +305,15 @@ MUST_SAY = {
 }
 
 
+CONTACT_PI_WORDS = re.compile(r"\bcontact (pi|principal investigator)\b|\bprime\b.{0,20}\b(pi|principal investigator|investigator)\b", re.I)
+# which official a field is about, from its own words: (pattern, key part)
+ROLES = (
+    (re.compile(r"authori[sz]ed|signing|signatory|\baor\b|organi[sz]ational representative", re.I), "aor"),
+    (re.compile(r"sponsored programs?", re.I), "sps"),
+    (re.compile(r"\badmin(istrative)?\b|grants? office", re.I), "grants_admin"),
+)
+
+
 def _words(f):
     """The field's own words: label, nearby text and its internal name split into words (SubPI_Nm -> Sub PI Nm)."""
     name = re.sub(r"([a-z])([A-Z])", r"\1 \2", f["name"]).replace("_", " ")
@@ -335,7 +344,10 @@ def _check_pick(f, item):
     if f["kind"] == "button":
         if kind != "yesno" or item.get("check_when") not in ("yes", "no"):
             return {"status": "needs_you", "reason": "unclear which answer ticks this box"}
-        return {"key": _side(f, key), "check_when": item["check_when"], "tier": 2}
+        # the word printed right after the box ("[box] Yes" / "[box] No") decides, not the model
+        after = re.search(r"\[box\]\s*(yes|no)\b", f["nearby"], re.I)
+        when = after.group(1).lower() if after else item["check_when"]
+        return {"key": _side(f, key), "check_when": when, "tier": 2}
     if kind == "yesno":
         return {"status": "needs_you", "reason": "a yes/no answer doesn't belong in a text box"}
     words = _words(f)
@@ -343,10 +355,25 @@ def _check_pick(f, item):
         return {"status": "needs_you", "reason": "amounts of money are for a person to enter"}
     if DATE_WORD.search(words) and key not in DATE_KEYS:
         return {"status": "needs_you", "reason": "no saved date fits this field"}
+    if key == "person.full_name" and CONTACT_PI_WORDS.search(words):
+        key = "application.contact_pi"          # "Prime / contact PI" is the application's PI, not this person
+    key = _role(f, key)
     for ending, pattern in MUST_SAY.items():
         if key.endswith(ending) and not re.search(pattern, words, re.I):
             return {"status": "needs_you", "reason": "no saved data fits this field"}
     return {"key": _side(f, key), "tier": 2}
+
+
+def _role(f, key):
+    """Swap aor / sps / grants_admin when the field's own words name exactly one of those officials."""
+    m = re.fullmatch(r"(applicant|institution)\.(aor|sps|grants_admin)\.(\w+)", key)
+    if not m:
+        return key
+    named = {role for pattern, role in ROLES if pattern.search(_words(f))}
+    if len(named) == 1 and m.group(2) not in named:
+        swapped = f"{m.group(1)}.{named.pop()}.{m.group(3)}"
+        return swapped if swapped in KEYS else key
+    return key
 
 
 def _side(f, key):

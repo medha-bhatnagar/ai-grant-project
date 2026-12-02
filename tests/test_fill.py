@@ -132,6 +132,15 @@ def test_real_model_mistakes_are_caught():
     for field, key in (("Budget_Total", "institution.fa_rate"), ("Period_Start", "application.sponsor_due"),
                        ("Period_End", "application.sponsor_due"), ("sps_received", "application.sponsor_due")):
         assert doc_filler._check_pick(fields[field], {"key": key})["status"] == "needs_you", field
+    # second VM run (same day): new kinds of mistake
+    assert doc_filler._check_pick(fields["PI_Prime"], {"key": "person.full_name"})["key"] == "application.contact_pi"
+    for field in ("Sub_AdminNm", "Sub_AdminEmail", "Sub_AdminPh"):
+        part = field.replace("Sub_Admin", "")
+        rest = {"Nm": "name", "Email": "email", "Ph": "phone"}[part]
+        assert doc_filler._check_pick(fields[field], {"key": f"institution.aor.{rest}"})["key"] == f"institution.grants_admin.{rest}"
+    yes_box = doc_filler._check_pick(fields["FDP_Y"], {"key": "institution.fdp_clearinghouse", "check_when": "no"})
+    no_box = doc_filler._check_pick(fields["FDP_N"], {"key": "institution.fdp_clearinghouse", "check_when": "yes"})
+    assert yes_box["check_when"] == "yes" and no_box["check_when"] == "no"
 
 
 def test_every_correct_pick_passes_the_checks():
