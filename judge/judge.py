@@ -835,6 +835,9 @@ def _load_form_tools():
     if "draft_announcement_form" not in NAMED_TOOLS:
         import form_builder
         NAMED_TOOLS.update(form_builder.TOOLS)
+    if "fill_document" not in NAMED_TOOLS:   # the document filler's chat tool (judge/doc_filler.py)
+        import doc_filler
+        NAMED_TOOLS.update(doc_filler.TOOLS)
 
 
 def _named_tools(spec):

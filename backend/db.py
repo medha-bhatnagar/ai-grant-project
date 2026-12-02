@@ -132,6 +132,26 @@ CREATE TABLE IF NOT EXISTS requirement_items(
   document_id INTEGER REFERENCES documents(id),   -- the file that completed it, if any
   done_by INTEGER REFERENCES users(id), done_at TEXT, created_at TEXT NOT NULL,
   UNIQUE(application_id, doc_key, person_name));
+CREATE TABLE IF NOT EXISTS institutions(   -- administrator data: one row per institution (FICTIONAL in the repo seed)
+  id TEXT PRIMARY KEY, names_json TEXT NOT NULL DEFAULT '[]', legal_name TEXT NOT NULL,
+  address TEXT, city TEXT, state TEXT, zip TEXT, congressional_district TEXT,
+  uei TEXT, fein TEXT, era_commons_ipf TEXT,
+  fa_rate_percent REAL, fa_base TEXT, fa_agreement_date TEXT, cognizant_agency TEXT, fringe_rate_percent REAL,
+  human_subjects_assurance TEXT, animal_welfare_assurance TEXT,
+  fdp_clearinghouse INTEGER, coi_policy_compliant INTEGER,
+  source TEXT NOT NULL DEFAULT 'demo_seed',   -- demo_seed | sps (entered by SPS; the seed never overwrites these)
+  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS institution_contacts(   -- signing official (aor), SPS, grants admin, IRB, ...
+  institution_id TEXT NOT NULL REFERENCES institutions(id), role TEXT NOT NULL,
+  name TEXT NOT NULL, title TEXT, email TEXT, phone TEXT,
+  PRIMARY KEY(institution_id, role));
+CREATE TABLE IF NOT EXISTS filled_documents(   -- each draft the document filler made, with its field report
+  id INTEGER PRIMARY KEY, application_id TEXT NOT NULL REFERENCES applications(id),
+  source_document_id INTEGER NOT NULL REFERENCES documents(id), source_version INTEGER NOT NULL,
+  draft_document_id INTEGER REFERENCES documents(id), for_user_id INTEGER REFERENCES users(id),
+  for_person TEXT, form_id TEXT, tier TEXT, report_json TEXT NOT NULL DEFAULT '[]',
+  filled INTEGER NOT NULL DEFAULT 0, needs_you INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+  agent_run_id INTEGER REFERENCES agent_runs(id), created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS application_archive(   -- archived applications: hidden everywhere, kept until deleted
   application_id TEXT PRIMARY KEY REFERENCES applications(id), archived_by INTEGER REFERENCES users(id),
   archived_at TEXT NOT NULL);

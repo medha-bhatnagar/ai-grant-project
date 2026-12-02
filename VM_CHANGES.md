@@ -245,3 +245,12 @@ Details: `MY_FORMS.md` ("Applications tab").
 - The team list stays the grants database's `team` collection, shared with the chat and the Collaboration page. Adding uses Charlie's `add_team_member`; removing uses the new `remove_team_member` in `judge/judge.py` (not a chat tool; let Charlie know, since it is in his file).
 - On a machine without MongoDB the team can't be changed (the page says so); on the VM it works.
 - Tested: 88 backend tests (5 new) and 29 Judge tests pass; browser walk-through as PI with a stand-in team list.
+
+## Step 15: administrator data and the document filler (branch `my-forms`)
+
+Details: `DOC_FILLER.md`.
+
+- New tables `institutions`, `institution_contacts` (fictional administrator data from `samples/admin/institutions.json`, loaded at startup with demo sign-in) and `filled_documents`.
+- New: `backend/institution_data.py`, `backend/fill.py` (`/api/fill`), `judge/doc_filler.py`, `forms/fill_maps/`, two real blank forms in `forms/`, three TEST FORMS and an answer key in `samples/test_forms/`, and `python -m backend.run_fill_test` (end-to-end test with the real model).
+- Changed: `backend/collaboration.py` (`store_new_document` can skip the checklist tick: drafts never complete items), `backend/main.py`, `backend/db.py`, `dashboard/index.html` and `app.css` (Fill forms panel), `judge/judge.py` (loads the `fill_document` chat tool), `agents/llms/form_builder.json` and `agents/judge.json` (the tool and one routing line).
+- To measure the model on the VM: `docker compose exec app python -m backend.run_fill_test`.

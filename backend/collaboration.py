@@ -568,9 +568,11 @@ async def create_document(
     return {"id": document_id, "application_id": application_id, "version": 1}
 
 
-def store_new_document(con, user, application_id, name, category, filename, suffix, content, content_type):
+def store_new_document(con, user, application_id, name, category, filename, suffix, content, content_type,
+                       tick_checklist=True):
     """Save a checked upload (from _read_upload) as a new document, version 1. Callers check permission first.
-    Also used by the checklist (backend/checklist.py), so every upload is stored the same way."""
+    Also used by the checklist (backend/checklist.py), so every upload is stored the same way. The document
+    filler passes tick_checklist=False: an auto-filled draft never completes anyone's item."""
     now = _now()
     cur = con.execute(
         """INSERT INTO documents
@@ -591,7 +593,8 @@ def store_new_document(con, user, application_id, name, category, filename, suff
     )
     con.execute("UPDATE documents SET current_version=1 WHERE id=?", (document_id,))
     _activity(con, user["id"], application_id, document_id, "document_created", {"name": name, "category": category})
-    _tick_checklist(con, user, application_id, document_id)
+    if tick_checklist:
+        _tick_checklist(con, user, application_id, document_id)
     return document_id
 
 

@@ -269,7 +269,7 @@ def test_judge_has_the_team_tools():
 def test_form_builder_runs_locally_and_has_its_tools():
     spec = judge.load_agents()["specialists"]["form_builder"]
     assert not spec["model"].startswith("claude")          # announcement work stays on the VM's Ollama
-    assert set(judge._named_tools(spec)) == {"draft_announcement_form", "form_status"}
+    assert set(judge._named_tools(spec)) == {"draft_announcement_form", "form_status", "fill_document"}
 
 
 def test_announcement_sections_and_facts_are_read_without_a_model():

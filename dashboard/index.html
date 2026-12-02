@@ -810,6 +810,8 @@ const appsError=(root,e,again)=>{root.innerHTML=`<p class="err">${esc(e.message)
 async function renderApps(root){
   if(appsView.mode==='new')return renderNewApp(root);
   if(appsView.mode==='app'&&appsView.id)return renderAppPage(root,appsView.id);
+  if(appsView.mode==='fill'&&appsView.id){root.innerHTML='<button class="btn" type="button" data-form-back>← Your applications</button><section class="fill-sec card" aria-labelledby="fill-h" id="fill-panel"></section>';
+    $('[data-form-back]',root).onclick=()=>{appsView.mode='list';renderApps(root)};return renderFillPanel($('#fill-panel',root),appsView.id)}
   root.innerHTML='<p class="mut sm">Loading your applications…</p>';
   let list;
   try{list=await api('/api/forms/my-applications')}catch(e){return appsError(root,e,()=>renderApps(root))}
@@ -819,7 +821,7 @@ async function renderApps(root){
   const helping=others.length?`<h3 class="sub-h">Applications you're helping with</h3><ul class="app-list">${others.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'')}${a.owner_name?' · PI: '+esc(a.owner_name):''}${a.my_role?' · You: '+esc(a.my_role):''}</span></div>
       <div><span class="sm mut">Your part due</span><br><strong${soon(a.dates.team_due)?' class="due-soon"':''}>${a.dates.team_due?esc(dateOnly(a.dates.team_due)):'Not set yet'}</strong></div>
       <div><span class="sm mut">Your items</span><br><strong>${a.my_done} of ${a.my_items} done</strong></div>
-      <button class="btn" type="button" data-go-req>See your items<span class="sr-only"> for ${esc(a.title)}</span></button></li>`).join('')}</ul>`:'';
+      <span class="send"><button class="btn" type="button" data-go-req>See your items<span class="sr-only"> for ${esc(a.title)}</span></button><button class="btn" type="button" data-fill-mine="${esc(a.id)}">Fill my forms<span class="sr-only"> for ${esc(a.title)}</span></button></span></li>`).join('')}</ul>`:'';
   root.innerHTML=`<div class="apps-head"><div><h2 class="page-h">Your applications</h2><p class="mut">Each application starts from one funding announcement. Open one to see its team and deadlines.</p></div>
     <button class="btn p big" type="button" data-new-app>Start a new application</button></div>
     ${list.length?`<ul class="app-list">${list.map(a=>`<li><div class="app-name"><span class="app-title">${esc(a.title)}</span><span class="sm mut">${esc(a.opportunity_id||'No announcement added yet')}</span></div>
@@ -829,6 +831,7 @@ async function renderApps(root){
       :'<p class="card mut">No applications of your own yet. Start one from the funding announcement you are applying to.</p>'}${helping}<div id="archived-apps"></div>`;
   $('[data-new-app]',root).onclick=()=>{appsView.mode='new';renderApps(root)};
   $$('[data-go-req]',root).forEach(b=>b.onclick=()=>{pi.tab='req';drawPI()});
+  $$('[data-fill-mine]',root).forEach(b=>b.onclick=()=>{appsView.mode='fill';appsView.id=b.dataset.fillMine;renderApps(root)});
   renderArchived($('#archived-apps',root),()=>renderApps(root));
   $$('[data-open-app]',root).forEach(b=>b.onclick=()=>{appsView.mode='app';appsView.id=b.dataset.openApp;renderApps(root)});
 }
@@ -916,11 +919,13 @@ async function renderAppPage(root,id,ready){
         <p><strong>${waiting.length?esc(names.join(', ').replace(/, ([^,]*)$/,' and $1'))+(waiting.length===1?" hasn't":" haven't")+' been sent them yet.':'Everyone on the team with an account has their questions.'}</strong></p></div>
         ${waiting.length?`<button class="btn p big" type="button" data-send-q>Send questions to ${waiting.length} ${waiting.length===1?'person':'people'}</button>`:''}</section>`
       :a.opportunity_id&&!reading?'<p class="card mut">The questions for your team will appear here once the announcement has been read.</p>':''}
+    <section class="fill-sec card" aria-labelledby="fill-h" id="fill-panel"></section>
     <section class="archive-sec" aria-labelledby="arch-h"><h3 id="arch-h" class="sec-h">Archive</h3>
       <p class="sm mut">Archiving hides this application from every list, checklist and calendar, for you and your team. Nothing is deleted, and you can restore it from Archived applications.</p>
       <button class="btn" type="button" data-archive-open aria-expanded="false">Archive this application</button>
       <div data-archive-confirm hidden class="send"><span class="sm">Archive it now?</span><button class="btn p" type="button" data-archive>Archive</button><button class="btn" type="button" data-archive-cancel>Cancel</button></div></section>`;
   $('[data-form-back]',root).onclick=back;
+  renderFillPanel($('#fill-panel',root),id,{canUpload:true});
   const ao=$('[data-archive-open]',root),ac=$('[data-archive-confirm]',root);
   ao.onclick=()=>{ac.hidden=false;ao.hidden=true;$('[data-archive]',root).focus()};
   $('[data-archive-cancel]',root).onclick=()=>{ac.hidden=true;ao.hidden=false;ao.focus()};
@@ -968,6 +973,47 @@ async function renderAppPage(root,id,ready){
   opener.onclick=()=>{panel.hidden=false;opener.setAttribute('aria-expanded','true');$('#ap-q',root).focus();search()};
   $('[data-add-close]',root).onclick=()=>{panel.hidden=true;opener.setAttribute('aria-expanded','false');opener.focus()};
   $('#ap-q',root).oninput=()=>{clearTimeout(timer);timer=setTimeout(search,250)};
+}
+
+/* ---------- Fill forms from saved answers (backend/fill.py, judge/doc_filler.py) ---------- */
+const FILL_STATUS={filled:'Filled',needs_you:'Needs you',signature:'Signature: left blank',not_applicable:'Not needed'};
+async function renderFillPanel(box,appId,{canUpload=false}={}){
+  box.innerHTML='<p class="mut sm">Loading forms…</p>';
+  let d;try{d=await api(`/api/fill/applications/${encodeURIComponent(appId)}/documents`)}catch(e){box.innerHTML=`<p class="err">${esc(e.message)}</p>`;return}
+  const people=d.team.filter(p=>p.name);
+  const opts=people.map(p=>`<option value="${esc(p.person_id||'')}|${p.user_id||''}">${esc(p.name)}${p.role?' ('+esc(p.role)+')':''}</option>`).join('');
+  box.innerHTML=`<h3 id="fill-h" class="sec-h">Fill forms from saved answers</h3>
+    <p class="mut sm">The app fills what it can from people's form answers and the institution's administrator data. You get a draft to check; signatures, amounts and dates of signing are left for a person.</p>
+    ${canUpload?`<form class="fill-up" novalidate><label class="field"><span>Add a fillable PDF form</span><input class="inp" type="file" accept=".pdf" data-fill-file></label><button class="btn" type="submit">Add form</button><span class="sm" role="status" data-fill-up-status></span></form>`:''}
+    ${d.documents.length?`<ul class="fill-list">${d.documents.map(doc=>`<li><div><strong>${esc(doc.name)}</strong><br><span class="sm mut">${doc.known_form?'Known form: '+esc(doc.known_form)+', filled in seconds':`New form, ${doc.fields} fields: matched by the AI model, about ${Math.max(1,Math.ceil(doc.fields/25))} minute(s)`}</span></div>
+      <span class="send"><label class="sr-only" for="fill-who-${doc.id}">Fill for</label><select class="inp" id="fill-who-${doc.id}">${opts}</select><button class="btn p" type="button" data-fill="${doc.id}">Fill</button></span>
+      <p class="sm" role="status" data-fill-status="${doc.id}"></p></li>`).join('')}</ul>`
+      :'<p class="sm mut">No fillable PDF forms on this application yet.'+(canUpload?' Add one above.':' Ask the PI to add the form.')+'</p>'}
+    ${d.fills.length?`<h4 class="sub-h">Drafts</h4><ul class="fill-list">${d.fills.map(f=>`<li><div><strong>${esc(f.for_person||'')}</strong>: filled ${f.filled} of ${f.total} fields, ${f.needs_you} need a person<br><span class="sm mut">${esc(f.tier||'')}${f.form_id?'':''}, ${esc(dateOnly((f.created_at||'').slice(0,10)))}</span></div>
+      <span class="send"><a class="btn" href="/api/fill/filled/${f.id}/file" target="_blank" rel="noopener">Open draft</a><button class="btn" type="button" data-fill-report="${f.id}" aria-expanded="false">Field by field</button></span>
+      <div class="fill-report" data-report-box="${f.id}" hidden>${fillReport(f.report)}</div></li>`).join('')}</ul>`:''}`;
+  $$('[data-fill-report]',box).forEach(b=>b.onclick=()=>{const r=$(`[data-report-box="${b.dataset.fillReport}"]`,box);r.hidden=!r.hidden;b.setAttribute('aria-expanded',String(!r.hidden))});
+  const up=$('.fill-up',box);
+  if(up)up.onsubmit=async e=>{e.preventDefault();const f=$('[data-fill-file]',box).files[0],st=$('[data-fill-up-status]',box);
+    if(!f){st.innerHTML='<span class="err">Choose a PDF first.</span>';return}
+    const fd=new FormData();fd.set('application_id',appId);fd.set('name',f.name.replace(/\.pdf$/i,''));fd.set('category','Blank form');fd.set('file',f);
+    st.textContent='Adding…';try{await api('/api/collaboration/documents',{method:'POST',body:fd});renderFillPanel(box,appId,{canUpload})}catch(err){st.innerHTML=`<span class="err">${esc(err.message)}</span>`}};
+  $$('[data-fill]',box).forEach(b=>b.onclick=async()=>{const id=b.dataset.fill,st=$(`[data-fill-status="${id}"]`,box);
+    const [person_id,user_id]=$('#fill-who-'+id,box).value.split('|');
+    b.disabled=true;st.textContent='Filling…';
+    try{const r=await sendJSON(`/api/fill/applications/${encodeURIComponent(appId)}/documents/${id}`,'POST',person_id?{person_id}:{user_id:Number(user_id)});
+      const poll=async()=>{if(!box.isConnected)return;let s;try{s=await api(`/api/fill/runs/${r.run_id}`)}catch(e){return setTimeout(poll,5000)}
+        if(s.status==='running'){st.textContent='Filling… (the AI model is matching fields)';return setTimeout(poll,3000)}
+        if(s.status==='failed'){st.innerHTML=`<span class="err">${esc(s.error||'Filling failed.')}</span>`;b.disabled=false;return}
+        toast('Draft ready');renderFillPanel(box,appId,{canUpload})};
+      setTimeout(poll,1200)}catch(e){st.innerHTML=`<span class="err">${esc(e.message)}</span>`;b.disabled=false}});
+}
+function fillReport(rows){
+  const order={needs_you:0,signature:1,filled:2,not_applicable:3},na=rows.filter(r=>r.status==='not_applicable').length;
+  return `${na?`<p class="sm mut">${na} fields that don't apply to this application are not listed.</p>`:''}<table class="team-table"><thead><tr><th scope="col">Field</th><th scope="col">Result</th><th scope="col">Value or reason</th></tr></thead><tbody>
+    ${[...rows].filter(r=>r.status!=='not_applicable').sort((a,b)=>order[a.status]-order[b.status]).map(r=>`<tr><td>${esc(r.label||r.field)}<br><span class="sm mut">page ${r.page}</span></td>
+      <td><span class="tag" data-status="${r.status==='filled'?'Approved':r.status==='needs_you'?'Waiting':'Incomplete'}">${esc(FILL_STATUS[r.status]||r.status)}</span></td>
+      <td>${r.status==='filled'?esc(r.value||'')+(r.source?`<br><span class="sm mut">from ${esc(r.source)}</span>`:''):esc(r.reason||'')}</td></tr>`).join('')}</tbody></table>`;
 }
 
 async function renderAnswers(root,appId,id,back){

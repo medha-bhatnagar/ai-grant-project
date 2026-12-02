@@ -1,0 +1,14 @@
+{
+  "form_id": "nih_multiple_pi_certification",
+  "title": "NIH Multiple PI Certification",
+  "template": "forms/nih_multiple_pi_certification.pdf",
+  "match_fields": ["Organization", "Principal Investigator", "UCH Contact Principal Investigator", "Project Title", "Signature"],
+  "for": "each PI",
+  "fields": {
+    "Organization": {"key": "person.organization"},
+    "Principal Investigator": {"key": "person.full_name"},
+    "UCH Contact Principal Investigator": {"key": "application.contact_pi"},
+    "Project Title": {"key": "application.title"},
+    "Signature": {"signature": true}
+  }
+}

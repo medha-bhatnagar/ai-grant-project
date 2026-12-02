@@ -65,6 +65,10 @@ All routes need a signed-in user. Bodies are **JSON** (except `generate`, which 
 
 **Chat:** the Judge has two new tools (`preview_forms_to_send`, `send_forms_to_team`, approval checked in code like the CV emails) and a new specialist `form_builder` (`draft_announcement_form`, `form_status`). `backend/assistant.py` now gives the Judge session the signed-in user, so these tools use the same permission checks as the routes above.
 
+## Document filler
+
+Filling uploaded PDF forms from saved answers and the (fictional) administrator data is described in `DOC_FILLER.md`.
+
 ## Checklists and deadlines (`backend/checklist.py`)
 
 **When:** every time an announcement is read (My forms → Team forms → Create form with the Form Builder). First, straight away and without AI, the standard NIH list and the dates; then, after the model runs, the extra documents the announcement asks for (each with its quote). Reading a new announcement refreshes the list: done items stay done, open items that no longer apply are removed.
