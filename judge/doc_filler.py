@@ -99,8 +99,8 @@ def _pdf(data):
         raise FillError("This file couldn't be opened as a PDF.")
 
 
-def _text_runs(page):
-    """(text, x, y) for each piece of printed text on a page."""
+def _text_runs(page, sizes=None):
+    """(text, x, y) for each piece of printed text on a page. sizes: optional list to collect (size, text)."""
     runs = []
 
     def visit(text, cm, tm, font, size):
@@ -108,6 +108,9 @@ def _text_runs(page):
             x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
             y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
             runs.append((text.strip(), x, y))
+            if sizes is not None:
+                sizes.append(((size or 0) * max(abs(tm[0]), abs(tm[3]), 1e-9) * max(abs(cm[0]), abs(cm[3]), 1e-9),
+                              text.strip()))
     try:
         page.extract_text(visitor_text=visit)
     except Exception:
@@ -132,12 +135,21 @@ def _nearby(runs, rect):
     return min(above)[1][:160] if above else ""
 
 
+def _sections(runs, rows):
+    """Printed lines with no field on their row (headings, instructions), highest first: (y, text)."""
+    return sorted(((y, t) for t, x, y in runs if all(abs(y - r) >= 9 for r in rows)), reverse=True)
+
+
 def read_fields(data):
-    """Every fillable field: name, kind (text / button / signature), its on-states, label and nearby text."""
+    """Every fillable field: name, kind (text / button / signature), its on-states, label, nearby text, the
+    heading above it (section) and the form's title (form)."""
     reader = _pdf(data)
-    fields = {}
+    fields, title = {}, ""
     for pno, page in enumerate(reader.pages, 1):
-        runs = None
+        runs, sizes = None, []
+        widgets = [a.get_object() for a in page.get("/Annots") or [] if a.get_object().get("/Subtype") == "/Widget"]
+        rows = [(float(a["/Rect"][1]) + float(a["/Rect"][3])) / 2 for a in widgets if "/Rect" in a]
+        heads = None
         for annot in page.get("/Annots") or []:
             a = annot.get_object()
             if a.get("/Subtype") != "/Widget":
@@ -151,19 +163,27 @@ def read_fields(data):
             ft = a.get("/FT") or (parent.get("/FT") if parent else None)
             tu = a.get("/TU") or (parent.get("/TU") if parent else None) or ""
             if runs is None:
-                runs = _text_runs(page)
+                runs = _text_runs(page, sizes)
+                heads = _sections(runs, rows)
+                if pno == 1 and sizes:   # the title: the biggest printed text on page 1
+                    title = max(sizes, key=lambda st: st[0])[1][:120]
             states = []
             ap = a.get("/AP")
             if str(ft) == "/Btn" and ap and "/N" in ap.get_object():
                 states = [str(s) for s in ap.get_object()["/N"].keys() if str(s) != "/Off" and str(s).startswith("/")]
             f = fields.setdefault(name, {"name": name, "kind": {"/Tx": "text", "/Btn": "button", "/Sig": "signature",
                                                                "/Ch": "text"}.get(str(ft), "text"),
-                                         "label": str(tu), "nearby": "", "states": [], "page": pno})
+                                         "label": str(tu), "nearby": "", "states": [], "page": pno,
+                                         "section": "", "form": ""})
             f["states"] += [s for s in states if s not in f["states"]]
             if not f["nearby"]:
-                f["nearby"] = _nearby(runs, [float(v) for v in a["/Rect"]])
+                rect = [float(v) for v in a["/Rect"]]
+                f["nearby"] = _nearby(runs, rect)
+                f["section"] = next((t for y, t in reversed(heads) if y > rect[3]), "")[:160]
     if not fields:
         raise FillError("This PDF has no fillable fields. Only fillable PDF forms can be filled for now.")
+    for f in fields.values():
+        f["form"] = title
     return list(fields.values())
 
 
@@ -217,7 +237,8 @@ MATCH_SYSTEM = (
     "Choose \"none\" when no key fits (amounts of money, budget figures, dates something will be signed or received, "
     "names of people the database doesn't hold, anything a person must decide). Choose \"signature\" for signature boxes.\n"
     "\"applicant\" keys are the prime applicant institution; \"institution\" keys are the institution of the person "
-    "the form is for (the subrecipient, when the form is about a subrecipient).\n"
+    "the form is for (the subrecipient, when the form is about a subrecipient). Use the field's section heading "
+    "and the form title to tell which one a field is about.\n"
     "A checkbox that means yes or no gets a yes/no key and check_when \"yes\" (tick it if the answer is yes) or "
     "\"no\" (tick it if the answer is no). Text fields never get a yes/no key.")
 
@@ -231,8 +252,9 @@ def _match_schema(names):
         "required": ["field", "key"]}}}, "required": ["matches"]}
 
 
-def plan_tier2(fields, model_name, on_event=print):
-    """Ask the model to match fields to keys, a batch at a time, then check every answer in code."""
+def plan_tier2(fields, model_name, on_event=print, outside=False):
+    """Ask the model to match fields to keys, a batch at a time, then check every answer in code.
+    outside: the person works at another institution than the applicant (only says so; no names are sent)."""
     import form_builder   # the same Ollama helper (answer cap, salvage, timeouts)
     plan, todo = {}, []
     for f in fields:
@@ -247,9 +269,13 @@ def plan_tier2(fields, model_name, on_event=print):
         group = todo[i:i + BATCH]
         on_event(f"document filler matches fields {i + 1}-{i + len(group)} of {len(todo)} ({model_name})")
         listing = json.dumps([{"field": f["name"], "type": "checkbox" if f["kind"] == "button" else "text",
-                               "label": f["label"], "nearby_text": f["nearby"]} for f in group], indent=0)
+                               "label": f["label"], "nearby_text": f["nearby"], "section": f.get("section", "")}
+                              for f in group], indent=0)
+        who = ("The person this form is for works at ANOTHER institution than the applicant (a subrecipient)."
+               if outside else "The person this form is for works at the applicant institution.")
         reply = form_builder.ask_json(model_name, MATCH_SYSTEM + "\nDATA KEYS:\n" + keys_text,
-                                      "FIELDS:\n" + listing, _match_schema([f["name"] for f in group]))
+                                      f"FORM TITLE: {group[0].get('form', '')}\n{who}\nFIELDS:\n" + listing,
+                                      _match_schema([f["name"] for f in group]))
         answers = {}
         for item in reply.get("matches") or []:
             if isinstance(item, dict) and item.get("field") in {f["name"] for f in group}:
@@ -257,6 +283,43 @@ def plan_tier2(fields, model_name, on_event=print):
         for f in group:
             plan[f["name"]] = _check_pick(f, answers.get(f["name"]))
     return plan
+
+
+# Code's own checks on a model pick (the model only proposes; these decide).
+SUB_WORDS = re.compile(r"\bsub(recipient|award|contract|contractor|site)?s?\b|\byour (institution|organization)", re.I)
+PRIME_WORDS = re.compile(r"\bprime\b|\bapplicant\b|\blead (institution|organization)\b|\bpass.through\b", re.I)
+MONEY_WORDS = re.compile(r"\$|\bamount\b|\bbudget\b|\btotal\b|\bdollars?\b", re.I)
+DATE_WORD = re.compile(r"\bdate\b", re.I)
+DATE_KEYS = {"application.sponsor_due", "person.research_security_training_date",
+             "applicant.fa_agreement_date", "institution.fa_agreement_date"}
+# a pick of one of these keys stands only if the field's own label / name says what the key is
+MUST_SAY = {
+    ".fa_rate": r"f\s*&\s*a|indirect|\bidc\b|facilities",
+    ".fringe_rate": r"fringe",
+    ".fa_base": r"\bbase\b",
+    ".fa_agreement_date": r"agreement|negotiat",
+    "application.sponsor_due": r"\bdue\b|deadline",
+    "person.research_security_training_date": r"training",
+    "person.person_months_y1": r"month|effort",
+    "application.cost_sharing_amount": r"cost.?shar|match",
+}
+
+
+def _words(f):
+    """The field's own words: label, nearby text and its internal name split into words (SubPI_Nm -> Sub PI Nm)."""
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", f["name"]).replace("_", " ")
+    return " ".join((f["label"], f["nearby"], name))
+
+
+def _whose(f):
+    """'applicant' or 'institution' when the form says which institution a field is about, else None.
+    Looks at the field's own words, then its section heading, then the form title; a place that names both
+    sides (or neither) doesn't decide."""
+    for text in (_words(f), f.get("section", ""), f.get("form", "")):
+        sub, prime = bool(SUB_WORDS.search(text)), bool(PRIME_WORDS.search(text))
+        if sub != prime:
+            return "institution" if sub else "applicant"
+    return None
 
 
 def _check_pick(f, item):
@@ -272,10 +335,28 @@ def _check_pick(f, item):
     if f["kind"] == "button":
         if kind != "yesno" or item.get("check_when") not in ("yes", "no"):
             return {"status": "needs_you", "reason": "unclear which answer ticks this box"}
-        return {"key": key, "check_when": item["check_when"], "tier": 2}
+        return {"key": _side(f, key), "check_when": item["check_when"], "tier": 2}
     if kind == "yesno":
         return {"status": "needs_you", "reason": "a yes/no answer doesn't belong in a text box"}
-    return {"key": key, "tier": 2}
+    words = _words(f)
+    if MONEY_WORDS.search(words) and key != "application.cost_sharing_amount":
+        return {"status": "needs_you", "reason": "amounts of money are for a person to enter"}
+    if DATE_WORD.search(words) and key not in DATE_KEYS:
+        return {"status": "needs_you", "reason": "no saved date fits this field"}
+    for ending, pattern in MUST_SAY.items():
+        if key.endswith(ending) and not re.search(pattern, words, re.I):
+            return {"status": "needs_you", "reason": "no saved data fits this field"}
+    return {"key": _side(f, key), "tier": 2}
+
+
+def _side(f, key):
+    """Swap applicant.X <-> institution.X when the form itself says which institution the field is about."""
+    side, _, rest = key.partition(".")
+    if side in ("applicant", "institution"):
+        whose = _whose(f)
+        if whose and whose != side and f"{whose}.{rest}" in KEYS:
+            return f"{whose}.{rest}"
+    return key
 
 
 # ============================================================================ filling
@@ -374,7 +455,7 @@ def summarize(report):
             "signature": count("signature"), "not_applicable": count("not_applicable")}
 
 
-def plan_for(fields, model_name=None, force_tier2=False, on_event=print):
+def plan_for(fields, model_name=None, force_tier2=False, on_event=print, outside=False):
     """(plan, tier, form map or None)."""
     m = None if force_tier2 else known_map(fields)
     if m:
@@ -382,13 +463,15 @@ def plan_for(fields, model_name=None, force_tier2=False, on_event=print):
         return plan_tier1(m, fields), "known form", m
     if not model_name:
         raise FillError("This form isn't one the app knows, and no model is set up to match its fields.")
-    return plan_tier2(fields, model_name, on_event), "AI matching", None
+    return plan_tier2(fields, model_name, on_event, outside), "AI matching", None
 
 
 def fill(data, values, model_name=None, force_tier2=False, on_event=print):
     """Fill one PDF. values: {key: {"value": ..., "source": ...}}. Returns the new PDF, the report and counts."""
     fields = read_fields(data)
-    plan, tier, m = plan_for(fields, model_name, force_tier2, on_event)
+    name = lambda k: str((values.get(k) or {}).get("value") or "").strip().lower()
+    outside = bool(name("institution.legal_name")) and name("institution.legal_name") != name("applicant.legal_name")
+    plan, tier, m = plan_for(fields, model_name, force_tier2, on_event, outside)
     texts, buttons, report = resolve(fields, plan, values)
     pdf = write_pdf(data, texts, buttons)
     return {"pdf": pdf, "report": report, "tier": tier, "form_id": m["form_id"] if m else None,

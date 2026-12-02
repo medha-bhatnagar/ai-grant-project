@@ -178,10 +178,13 @@ def main():
             name, data = Path(args.announcement).name, Path(args.announcement).read_bytes()
         else:
             name, data = "RFA-ZZ-27-001.txt", SHORT_ANNOUNCEMENT.encode()
+        print(f"\n1. starting an application from {name}; Form Builder reading...")
+        t0 = time.time()   # in this test the job runs inside the upload request, so time the request too
         r = pi1.post("/api/forms/applications", files={"file": (name, data, "application/octet-stream")}).json()
         app_id = r["application_id"]
-        print(f"\n1. application {app_id} started from {name}; Form Builder reading...")
-        run, secs = wait(pi1, f"/api/forms/agent/runs/{r['agent_run_id']}", every=5)
+        run, _ = wait(pi1, f"/api/forms/agent/runs/{r['agent_run_id']}", every=5)
+        secs = time.time() - t0
+        print(f"   application {app_id}")
         print(f"   Form Builder: {run['status']} in {secs:.0f}s. {run.get('summary') or run.get('error') or ''}")
 
         # 2. the team
@@ -252,8 +255,10 @@ def main():
             person = owner if who == "owner" else team[who]
             body = {"person_id": person["person_id"]} if person.get("person_id") else {"user_id": person["user_id"]}
             body["ai"] = ai
+            t0 = time.time()
             r = pi1.post(f"/api/fill/applications/{app_id}/documents/{doc_ids[path.name]}", json=body).json()
-            run, secs = wait(pi1, f"/api/fill/runs/{r['run_id']}", every=2)
+            run, _ = wait(pi1, f"/api/fill/runs/{r['run_id']}", every=2)
+            secs = time.time() - t0
             label = f"{path.name}{' (model only)' if ai else ''} for {person.get('name')}"
             if run["status"] != "done":
                 print(f"   {label}: FAILED: {run.get('error')}")

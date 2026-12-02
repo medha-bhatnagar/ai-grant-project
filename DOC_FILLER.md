@@ -13,7 +13,7 @@ Where: Applications → an application → **Fill forms from saved answers** (PI
 | Tier | For | How | Time on the VM |
 |---|---|---|---|
 | 1. Known form | The NIH Multiple PI Certification and the ICF Subrecipient form | A map, field by field, in `forms/fill_maps/<form>.json`, written by a person from where each box sits on the page (the ICF's internal names don't match its labels: "STATE" is the address box, "PHONE" is State, "FAX" is ZIP…) | seconds |
-| 2. Any other fillable PDF | e.g. the three test forms | `llama3.1:8b` reads each field's name and the label printed next to it and picks ONE data key from a fixed list (`KEYS` in `judge/doc_filler.py`) or "none". Code then checks every pick (yes/no keys only for checkboxes, signatures and signing dates never filled, unknown keys refused) | about 1 minute per 25 fields |
+| 2. Any other fillable PDF | e.g. the three test forms | `llama3.1:8b` reads each field's name and the label printed next to it and picks ONE data key from a fixed list (`KEYS` in `judge/doc_filler.py`) or "none". The model also sees each field's section heading and the form title. Code then checks every pick (see below) | about 1 minute per 25 fields |
 
 **The model never sees anyone's data and never writes a value.** Values come only from the database.
 
@@ -52,6 +52,17 @@ Where: Applications → an application → **Fill forms from saved answers** (PI
 - `forms/nih_multiple_pi_certification.pdf`, `forms/icf_subrecipient.pdf`: real blank forms, with their maps.
 - `samples/test_forms/test_*.pdf`: three made-up fillable **TEST FORMS** (subaward commitment, key personnel sheet, applicant institution sheet) with unfamiliar field names; `make_test_forms.py` rebuilds them; `answer_key.json` says what every field should get.
 
+## Code's checks on the model's picks (tier 2)
+
+The model only proposes; `_check_pick` in `judge/doc_filler.py` decides:
+
+- yes/no keys only for checkboxes; signatures and signing dates are never filled; unknown keys are refused.
+- **Whose institution:** if the field's own words, else its section heading, else the form title say "subrecipient / subaward" or "prime / applicant" (and not both), an `applicant.X` pick becomes `institution.X` or the other way round.
+- **Money** ("$", amount, budget, total): left for a person (only the cost-sharing amount may be filled).
+- **Dates:** a field that says "date" only gets one of the saved dates; and keys like the F&A rate, fringe rate, rate agreement date, sponsor due date, training date and person months need their own words in the label ("indirect / F&A", "fringe", "agreement", "due", "training", "months").
+
+These came from the first real-model run on the VM (2 Dec 2026): 9 wrong values on the test forms, all of them now caught (`tests/test_fill.py::test_real_model_mistakes_are_caught`).
+
 ## Running the end-to-end test
 
 ```bash
@@ -64,6 +75,8 @@ docker compose exec app python -m backend.run_fill_test --announcement /tmp/rfa-
 It uses its own temporary database (the app's data and the grants database are untouched). It starts an application with the Form Builder, builds the team, saves Dr. Rossi's answers, uploads the five forms, fills each for the right person (the two real forms a second time with the model alone), and scores every field: **correct, WRONG (must be 0), missed, no data, left for a person**, plus the time.
 
 Results here with the stand-in model: everything correct, 0 wrong (this checks the plumbing and tier 1; tier 2 accuracy needs the real model).
+
+First real-model run (VM, 2 Dec 2026, before the checks above): known forms 29/29, test forms 58/67 with 9 wrong. The "(model only)" runs on the two real forms are a stress test (the ICF's internal field names are misleading); they're why those forms have maps.
 
 ## Known limits
 

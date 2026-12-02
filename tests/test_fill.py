@@ -119,6 +119,32 @@ def test_model_picks_are_checked_in_code(monkeypatch):
     assert doc_filler._is_signature(sig) and doc_filler._is_signing_date({**f_text, "nearby": "Date signed"})
 
 
+def test_real_model_mistakes_are_caught():
+    """The picks llama3.1:8b actually got wrong on the VM run of 2 Dec 2026, replayed through code's checks."""
+    fields = {}
+    for name in ("test_subaward_commitment.pdf", "test_institution_sheet.pdf"):
+        fields.update({f["name"]: f for f in doc_filler.read_fields((ROOT / "samples/test_forms" / name).read_bytes())})
+    swapped = {"Sub_AdminNm": "grants_admin.name", "Sub_AdminEmail": "grants_admin.email",
+               "Sub_AdminPh": "grants_admin.phone", "IDC_Rate": "fa_rate", "Rate_Agr_Dt": "fa_agreement_date"}
+    for field, rest in swapped.items():   # the prime's contact/rate on the subrecipient's form -> the subrecipient's
+        assert doc_filler._check_pick(fields[field], {"key": f"applicant.{rest}"})["key"] == f"institution.{rest}"
+    assert doc_filler._check_pick(fields["Txt1"], {"key": "institution.legal_name"})["key"] == "applicant.legal_name"
+    for field, key in (("Budget_Total", "institution.fa_rate"), ("Period_Start", "application.sponsor_due"),
+                       ("Period_End", "application.sponsor_due"), ("sps_received", "application.sponsor_due")):
+        assert doc_filler._check_pick(fields[field], {"key": key})["status"] == "needs_you", field
+
+
+def test_every_correct_pick_passes_the_checks():
+    for name, spec in KEY.items():
+        if name.startswith("_"):
+            continue
+        fields = {f["name"]: f for f in doc_filler.read_fields((ROOT / "samples/test_forms" / name).read_bytes())}
+        for field, want in spec["fields"].items():
+            if want and want != "signature":
+                item = want if isinstance(want, dict) else {"key": want}
+                assert doc_filler._check_pick(fields[field], item).get("key") == item["key"], (name, field)
+
+
 def test_every_test_form_is_fully_covered_by_its_answer_key():
     for name, spec in KEY.items():
         if name.startswith("_"):
