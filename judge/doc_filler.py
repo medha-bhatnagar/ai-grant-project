@@ -282,7 +282,28 @@ def plan_tier2(fields, model_name, on_event=print, outside=False):
                 answers.setdefault(item["field"], item)
         for f in group:
             plan[f["name"]] = _check_pick(f, answers.get(f["name"]))
+    _pair_boxes(fields, plan)
     return plan
+
+
+def _question(f):
+    """The question a Yes/No box belongs to ('Is the subrecipient in the FDP Clearinghouse?'), or None."""
+    m = re.match(r"(.*?)\s*(?:\b(?:yes|no))?\s*\[box\]\s*(yes|no)\b", f["nearby"], re.I)
+    return (m.group(1).strip().lower(), m.group(2).lower()) if f["kind"] == "button" and m and m.group(1).strip() else None
+
+
+def _pair_boxes(fields, plan):
+    """A Yes box and a No box under the same question use the same answer: if the model matched one of them,
+    the other gets the same key (each ticks on its own printed word)."""
+    keys = {}
+    for f in fields:
+        q, d = _question(f), plan.get(f["name"], {})
+        if q and d.get("key"):
+            keys.setdefault(q[0], d["key"])
+    for f in fields:
+        q = _question(f)
+        if q and not plan.get(f["name"], {}).get("key") and q[0] in keys:
+            plan[f["name"]] = {"key": keys[q[0]], "check_when": q[1], "tier": 2}
 
 
 # Code's own checks on a model pick (the model only proposes; these decide).
@@ -342,11 +363,11 @@ def _check_pick(f, item):
         return {"status": "needs_you", "reason": "no saved data fits this field"}
     kind = KEYS[key][0]
     if f["kind"] == "button":
-        if kind != "yesno" or item.get("check_when") not in ("yes", "no"):
-            return {"status": "needs_you", "reason": "unclear which answer ticks this box"}
         # the word printed right after the box ("[box] Yes" / "[box] No") decides, not the model
         after = re.search(r"\[box\]\s*(yes|no)\b", f["nearby"], re.I)
-        when = after.group(1).lower() if after else item["check_when"]
+        when = after.group(1).lower() if after else item.get("check_when")
+        if kind != "yesno" or when not in ("yes", "no"):
+            return {"status": "needs_you", "reason": "unclear which answer ticks this box"}
         return {"key": _side(f, key), "check_when": when, "tier": 2}
     if kind == "yesno":
         return {"status": "needs_you", "reason": "a yes/no answer doesn't belong in a text box"}

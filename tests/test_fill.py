@@ -141,6 +141,11 @@ def test_real_model_mistakes_are_caught():
     yes_box = doc_filler._check_pick(fields["FDP_Y"], {"key": "institution.fdp_clearinghouse", "check_when": "no"})
     no_box = doc_filler._check_pick(fields["FDP_N"], {"key": "institution.fdp_clearinghouse", "check_when": "yes"})
     assert yes_box["check_when"] == "yes" and no_box["check_when"] == "no"
+    # third run: the model left the Yes box out; its No box was matched -> same question, same key
+    assert doc_filler._check_pick(fields["FDP_Y"], {"key": "institution.fdp_clearinghouse"})["check_when"] == "yes"
+    plan = {"FDP_Y": {"status": "needs_you"}, "FDP_N": {"key": "institution.fdp_clearinghouse", "check_when": "no"}}
+    doc_filler._pair_boxes([fields["FDP_Y"], fields["FDP_N"]], plan)
+    assert plan["FDP_Y"] == {"key": "institution.fdp_clearinghouse", "check_when": "yes", "tier": 2}
 
 
 def test_every_correct_pick_passes_the_checks():
