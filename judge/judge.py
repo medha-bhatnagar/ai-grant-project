@@ -661,6 +661,7 @@ def list_team(request_id):
 
 def add_team_member(request_id, person_id, role, invited_by=""):
     """Add one confirmed person to a request's team (created if the request is new)."""
+    request_id = request_key(request_id)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", str(request_id)):
         return "ERROR: the request id must look like SAMPLE-001."
     role = next((r for r in TEAM_ROLES if r.lower() == str(role).strip().lower()), None)

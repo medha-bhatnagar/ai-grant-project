@@ -32,7 +32,7 @@ services:
       GUEST_CODE_MINUTES: ${GUEST_CODE_MINUTES:-10}
       MONGO_DB: ${MONGO_DB:-grants}                          # the Judge's own database; never grant_rag
       MONGO_URL: ${MONGO_URL:-}                              # optional: a database address with a password
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-password}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
       MYSQL_PORT: ${MYSQL_PORT:-3306}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`, kept in .env
       GMAIL_SENDER: ${GMAIL_SENDER:-}                        # Gmail sending for the chat's emails
