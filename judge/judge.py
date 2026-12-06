@@ -723,13 +723,10 @@ SAMPLES = HERE / "samples" if (HERE / "samples").is_dir() else HERE.parent / "sa
 
 def cv_status():
     import csv
-    team_file = Path(os.environ.get("TEAM_CSV") or SAMPLES / "affiliation_sample1.csv")
     cv_dir = Path(os.environ.get("CV_DIR") or SAMPLES / "cvs")
 
     # Use Collaborators Database
-    rows = json.loads(collaborators_data())["affiliation"]   # the table name exactly as it is in MariaDB
-    team = [{"name": (r.get("Name") or "").strip(), "email": (r.get("Email") or "").strip(),
-             "affiliation": (r.get("title") or "").strip()} for r in rows if (r.get("Name") or "").strip()]
+    team = [{"name": p["name"], "email": p["email"], "affiliation": ""} for p in collaborator_people()]
     files = sorted(p.name for p in cv_dir.iterdir() if p.is_file()) if cv_dir.is_dir() else []
     last = lambda name: re.findall(r"[a-z]+", name.lower())[-1]
     submitted, missing = [], []
@@ -827,6 +824,24 @@ def collaborators_data():
             cur.execute(f"SELECT * FROM `{table}` LIMIT 500")
             out[table] = cur.fetchall()
     return json.dumps(out, default=str)
+
+def collaborator_people():
+    """Everyone in the MariaDB table that has an Email column: name, email (may be empty) and netID."""
+    people = []
+    for rows in json.loads(collaborators_data()).values():
+        for r in rows:
+            low = {k.lower(): v for k, v in r.items()}
+            if "email" in low and str(low.get("name") or "").strip():
+                people.append({"name": str(low["name"]).strip(), "email": str(low.get("email") or "").strip(),
+                               "netid": str(low.get("netid") or "").strip()})
+    return people
+
+
+def find_collaborator(query):
+    """People in MariaDB whose name, email or netID contains every word of the query."""
+    words = [w for w in re.split(r"\s+", str(query).lower().replace("dr.", "")) if w]
+    return [p for p in collaborator_people()
+            if words and all(any(w in p[f].lower() for f in ("name", "email", "netid")) for w in words)]
 
 # Tools an agent file can ask for by name in its "tools" list.
 NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
