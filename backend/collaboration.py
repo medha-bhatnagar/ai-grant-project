@@ -92,7 +92,7 @@ def _user_can_access(con, user, application_id):
         if user.get("session_application_id") != application_id:
             raise HTTPException(403, "This guest session is limited to another application")
         return app
-    if user["role"] == "sps":
+    if user["role"] in ("sps", "pi"):
         return app
     if user["id"] == app["owner_user_id"]:
         return app
@@ -481,7 +481,7 @@ def applications(user=Depends(current_user)):
                 base + " WHERE a.id=? ORDER BY a.updated_at DESC",
                 (user["session_application_id"],),
             ).fetchall()
-        elif user["role"] == "sps":
+        elif user["role"] in ("sps", "pi"):
             rows = con.execute(base + " ORDER BY a.updated_at DESC").fetchall()
         else:
             rows = con.execute(
