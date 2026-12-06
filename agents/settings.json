@@ -1,6 +1,6 @@
 {
   "ollama_url": "http://localhost:11434",
-  "mongo_url": "mongodb://localhost:27018",
+  "mongo_url": "mongodb://localhost:27017",
   "mongo_db": "grants",
   "library_db": "grant_rag",
   "library_collection": "past_submissions",
