@@ -30,7 +30,7 @@ environment variable, never in a file.
 
 ## Run on the VM (Docker)
 
-Full steps (and how to undo them) are in [VM_CHANGES.md](VM_CHANGES.md). In short:
+Full steps (and how to undo them) are in [docs/VM_CHANGES.md](docs/VM_CHANGES.md). In short:
 
     cp .env.example .env                            # then put your Claude token in it, and APP_PORT
     docker compose up -d --build                    # first time: a few minutes

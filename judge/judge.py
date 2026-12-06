@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+import pymysql
 
 import httpx
 
@@ -724,9 +725,11 @@ def cv_status():
     import csv
     team_file = Path(os.environ.get("TEAM_CSV") or SAMPLES / "affiliation_sample1.csv")
     cv_dir = Path(os.environ.get("CV_DIR") or SAMPLES / "cvs")
-    with team_file.open(encoding="utf-8-sig", newline="") as f:
-        team = [{"name": (r.get("Name") or "").strip(), "email": (r.get("Email") or "").strip(),
-                 "affiliation": (r.get("Affiliation") or "").strip()} for r in csv.DictReader(f) if (r.get("Name") or "").strip()]
+
+    # Use Collaborators Database
+    rows = json.loads(collaborators_data())["affiliation"]   # the table name exactly as it is in MariaDB
+    team = [{"name": (r.get("Name") or "").strip(), "email": (r.get("Email") or "").strip(),
+             "affiliation": (r.get("title") or "").strip()} for r in rows if (r.get("Name") or "").strip()]
     files = sorted(p.name for p in cv_dir.iterdir() if p.is_file()) if cv_dir.is_dir() else []
     last = lambda name: re.findall(r"[a-z]+", name.lower())[-1]
     submitted, missing = [], []
@@ -813,9 +816,22 @@ def fill_budget_form(spreadsheet):
     return json.dumps({"form_download": f"/api/budgets/{result['file']}", "pages": result["pages"],
                        "per_year": result["per_year"], "cumulative_total": result["cumulative_total"]})
 
+# Connect to relational database for users/ collaborators
+def collaborators_data():
+    conn = pymysql.connect(host="127.0.0.1", port=int(os.environ.get("MYSQL_PORT", 3306)),
+                           user=os.environ.get("MYSQL_USER", "grantai_ro"), password=os.environ.get("MYSQL_PASSWORD", ""),
+                           database="Collaborators", cursorclass=pymysql.cursors.DictCursor)
+    with conn, conn.cursor() as cur:
+        out = {}
+        for table in ("AFFILIATION", "COMPLIANCE"):
+            cur.execute(f"SELECT * FROM `{table}` LIMIT 500")
+            out[table] = cur.fetchall()
+    return json.dumps(out, default=str)
 
 # Tools an agent file can ask for by name in its "tools" list.
 NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
+               "collaborators_data": ("every row of the Affiliation and Compliance tables. args: {}",
+                                      lambda args: collaborators_data()),
                "cv_status": ("who on the grant team has and has not submitted a CV, with each CV file name. args: {}",
                              lambda args: cv_status()),
                "make_budget_spreadsheet": (

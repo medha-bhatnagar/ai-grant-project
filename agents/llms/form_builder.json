@@ -1,6 +1,6 @@
 {
   "description": "creating or checking the information forms that team members fill out for an application's funding announcement ('create the forms for SAMPLE-001', 'make the RFA-HG-27-007 form', 'who hasn't filled out their form?'); and filling an uploaded fillable PDF form for a team member from saved answers ('fill the ICF for Dr. Rahman'); not for sending them",
-  "model": "llama3.1:8b",
+  "model": "claude-opus-5-5",
   "_model_note": "Runs on the VM's own Ollama, so announcements and forms never go to an outside AI service. The tools do the checking in code; the model only reads public announcement text.",
   "tools": ["draft_announcement_form", "form_status", "fill_document"],
   "instructions": [
