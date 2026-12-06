@@ -891,8 +891,12 @@ def get_announcement(which):
     files = sorted({c.get("doc_link") for c in chunks})
     if len(files) > 1:
         return f"{len(files)} announcements match {which!r}: {'; '.join(files)}. Ask with more of the name."
-    text = "\n".join(f"[page {c.get('page_number', '?')}] {c.get('text', '')}" for c in chunks)
-    return f"ANNOUNCEMENT: {files[0]}\n\n{text[:30000]}"
+    def order(c):   # chunk_id ends in '#<number>': sort by that number, not as text (#2 before #10)
+        tail = str(c.get("chunk_id", "")).rsplit("#", 1)[-1]
+        return int(tail) if tail.isdigit() else 0
+    chunks.sort(key=order)
+    text = "\n".join(c.get("text", "") for c in chunks)
+    return f"ANNOUNCEMENT: {files[0]}\n\n{text[:150000]}"
 
 # Tools an agent file can ask for by name in its "tools" list.
 NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
