@@ -213,7 +213,7 @@ def init_db():
             con.execute("ALTER TABLE sessions ADD COLUMN application_id TEXT")
         con.execute("DELETE FROM sessions WHERE expires_at < ?", (now(),))
     seed_users()
-
+    seed_users_from_mariadb()
 
 def _migrate_users_role_constraint(con):
     row = con.execute(
@@ -248,6 +248,29 @@ def seed_users():
                 (r["login_id"].strip().lower(), r["email"].strip().lower(), r["display_name"].strip(),
                  r["role"].strip(), int(r.get("active") or 1), now()))
 
+def seed_users_from_mariadb():
+    """Everyone in the MariaDB Collaborators table with a netID may sign in, as an investigator.
+    Read only from MariaDB. If it can't be reached, the app starts with the CSV users only."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "judge"))
+    try:
+        import judge
+        people = judge.collaborator_people()
+    except Exception as e:
+        print(f"Couldn't load users from MariaDB ({e}); using the CSV users only.")
+        return
+    added = 0
+    with db() as con:
+        for p in people:
+            if not p["netid"]:
+                continue
+            con.execute(
+                """INSERT INTO users(login_id,email,display_name,role,active,created_at) VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(login_id) DO UPDATE SET email=excluded.email,
+                   display_name=excluded.display_name, active=1""",
+                (p["netid"].lower(), p["email"].lower(), p["name"], "pi", 1, now()))
+            added += 1
+    print(f"loaded {added} users from MariaDB")
 
 def find_user(*identifiers):
     """Look someone up by NetID/login name or email. Returns None if they are not on the guest list."""

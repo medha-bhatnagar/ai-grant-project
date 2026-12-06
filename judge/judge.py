@@ -610,8 +610,26 @@ PEOPLE_FILE = next((p for p in (HERE / "people.json", HERE.parent / "people.json
                    HERE.parent / "people.json")
 TEAM_ROLES = ("PI", "Co-Investigator", "Collaborator")
 
-
 def load_people():
+    """The people directory: everyone in the MariaDB Collaborators AFFILIATION table.
+    Falls back to people.json only if MariaDB can't be reached."""
+    try:
+        data = json.loads(collaborators_data())
+        rows = next((r for t, r in data.items() if t.lower() == "affiliation"), [])
+    except Exception:
+        rows = None
+    if rows is not None:
+        people = []
+        for r in rows:
+            low = {k.lower(): v for k, v in r.items()}
+            name, netid = str(low.get("name") or "").strip(), str(low.get("netid") or "").strip()
+            if not name:
+                continue
+            people.append({"id": netid or name, "login_id": netid.lower(), "name": name,
+                           "title": str(low.get("title") or "").strip(), "department": "",
+                           "institution": "UConn Health", "email": str(low.get("email") or "").strip(),
+                           "can_be_pi": True})
+        return people
     try:
         return json.loads(PEOPLE_FILE.read_text(encoding="utf-8"))["people"]
     except (OSError, ValueError, KeyError):
@@ -627,8 +645,12 @@ def find_person(query):
                                 for w in words)]
     return json.dumps(matches) if matches else f"No one matching {query!r} is in the people file."
 
+def request_key(name):
+    """An application name as the id the database uses: 'Demo Team' -> 'DEMO-TEAM'."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", str(name).strip()).strip("-").upper()[:60]
 
 def list_team(request_id):
+    request_id = request_key(request_id)
     try:
         team = run_query({"op": "find", "collection": "team", "filter": {"request_id": request_id},
                           "projection": {"_id": 0}})
@@ -679,6 +701,7 @@ else {
 def remove_team_member(request_id, person_id):
     """Take one person off a request's team. Used by the web app's Applications page (not a chat tool),
     so the chat, the Collaboration page and the Applications page keep sharing one team list."""
+    request_id = request_key(request_id)
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", str(request_id)) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(person_id)):
         return "ERROR: the request id or person id doesn't look right."
     script = r"""
@@ -845,10 +868,23 @@ def find_collaborator(query):
     return [p for p in collaborator_people()
             if words and all(any(w in p[f].lower() for f in ("name", "email", "netid")) for w in words)]
 
+def get_announcement(announcement_id):
+    """The funding announcement with this id, from MongoDB (read only)."""
+    db = os.environ.get("ANNOUNCEMENTS_DB") or load_agents()["settings"].get("announcements_db") or "grant_rag"
+    docs = json.loads(run_query({"op": "find", "collection": "announcements",
+                                 "filter": {"announcement_id": announcement_id},
+                                 "projection": {"_id": 0, "embedding": 0}}, max_chars=20000, db=db))
+    if not docs:
+        return f"No announcement found with id {announcement_id}"
+    return json.dumps(docs, default=str)
+
 # Tools an agent file can ask for by name in its "tools" list.
 NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
                "collaborators_data": ("every row of the Affiliation and Compliance tables. args: {}",
                                       lambda args: collaborators_data()),
+                "get_announcement": ('the funding announcement (rules, budget limits, dates) with this id. '
+                    'args: {"announcement_id": "e.g. RFA-HG-27-007"}',
+                    lambda args: get_announcement(str(args.get("announcement_id", "")))),
                "cv_status": ("who on the grant team has and has not submitted a CV, with each CV file name. args: {}",
                              lambda args: cv_status()),
                "make_budget_spreadsheet": (
@@ -901,8 +937,13 @@ class Judge:
             "Nothing is sent. Show the drafts and ask the user to approve. "
             'args: {"sender": "the signed-in user\'s name", "names": ["only these people, e.g. Nina; '
             'leave empty ONLY when the user asks to email everyone"]}', self._draft_emails)
+        tools["draft_custom_emails"] = (
+            "write custom emails to people in the collaborators database (a different message per person) and "
+            "hold them for ONE approval. Nothing is sent. "
+            'args: {"emails": [{"to": "person\'s name or netID", "subject": str, "body": str}, ...]}',
+            self._draft_custom_emails)
         tools["send_approved_emails"] = (
-            "send the drafts from draft_cv_emails by email, ONLY after the user approved them in their "
+            "send the drafts from draft_cv_emails or draft_custom_emails, ONLY after the user approved them in their "
             "latest message ('yes, send them'). args: {}", self._send_emails)
         # Forms: the same two steps. preview shows who would get the form; send needs a yes in a LATER message.
         self.user, self.pending_forms = None, None   # the signed-in user (set by the web app)
@@ -936,6 +977,45 @@ class Judge:
             "Show each draft (to, subject, and the message) and ask: 'Send these N emails? "
             "Reply yes to send.' Nothing has been sent.")})
 
+    def _draft_custom_emails(self, args):
+        """Custom emails, one per person in the MariaDB collaborators database, held for one approval.
+        Addresses always come from the database, never from the AI or the chat."""
+        items = args.get("emails") or []
+        items = [items] if isinstance(items, dict) else items
+        if not items:
+            return 'ERROR: give "emails": a list of {"to", "subject", "body"}.'
+        test_to = (os.environ.get("EMAIL_TEST_TO") or load_agents()["settings"].get("email_test_to") or "").strip()
+        drafts, problems = [], []
+        for item in items:
+            to, subject, body = (str(item.get(k, "")).strip() for k in ("to", "subject", "body"))
+            if not (to and subject and body):
+                problems.append(f"{to or '(no name)'}: missing subject or message")
+                continue
+            try:
+                people = find_collaborator(to)
+            except Exception as e:
+                return f"ERROR: the collaborators database can't be read right now ({e}). Nothing was drafted."
+            if len(people) != 1:
+                names = ", ".join(p["name"] for p in people[:5])
+                problems.append(f"{to}: {len(people)} matches in the collaborators database" + (f" ({names})" if names else ""))
+                continue
+            name, email = people[0]["name"], people[0]["email"]
+            if not email:
+                problems.append(f"{name}: no email address in the collaborators database")
+                continue
+            text = f"[TEST: this would go to {name} <{email}>]\n\n{body}" if test_to else body
+            send_to = test_to or email
+            drafts.append({"to_name": name, "to_email": send_to, "subject": subject, "body": text,
+                           "outlook_link": outlook_link(send_to, subject, text)})
+        if problems:
+            self.pending = None
+            return "ERROR: nothing was drafted. Fix these first (ask the user if needed): " + "; ".join(problems)
+        self.pending = {"turn": self.turn, "drafts": drafts}
+        shown = [{"to": f"{d['to_name']} <{d['to_email']}>", "subject": d["subject"], "body": d["body"]} for d in drafts]
+        return json.dumps({"drafts": shown, "test_mode": bool(test_to),
+                           "next": f"Show every draft (to, subject, message) and ask: 'Send these {len(drafts)} emails? "
+                                   "Reply yes to send.' Nothing has been sent."})
+    
     def _send_emails(self, args):
         """The approval check is here in code, so the AI can't send without the user's yes."""
         words = user_words(self.message)
