@@ -869,23 +869,40 @@ def find_collaborator(query):
     return [p for p in collaborator_people()
             if words and all(any(w in p[f].lower() for f in ("name", "email", "netid")) for w in words)]
 
-def get_announcement(announcement_id):
-    """The funding announcement with this id, from MongoDB (read only)."""
-    db = os.environ.get("ANNOUNCEMENTS_DB") or load_agents()["settings"].get("announcements_db") or "grant_rag"
-    docs = json.loads(run_query({"op": "find", "collection": "announcements",
-                                 "filter": {"announcement_id": announcement_id},
-                                 "projection": {"_id": 0, "embedding": 0}}, max_chars=20000, db=db))
-    if not docs:
-        return f"No announcement found with id {announcement_id}"
-    return json.dumps(docs, default=str)
+def _announcements():
+    s = load_agents()["settings"]
+    return (os.environ.get("ANNOUNCEMENTS_DB") or s.get("announcements_db") or "grant_rag",
+            os.environ.get("ANNOUNCEMENTS_COLLECTION") or s.get("announcements_collection") or "announcements")
+
+
+def list_announcements():
+    """Every funding announcement in MongoDB: its file name and how many chunks of text it has."""
+    db, collection = _announcements()
+    return run_query({"op": "library_list", "collection": collection}, db=db)
+
+
+def get_announcement(which):
+    """The full text of one announcement, found by its id or words from its file name (e.g. RFA-HG-27-007)."""
+    db, collection = _announcements()
+    chunks = json.loads(run_query({"op": "library_read", "collection": collection, "q": str(which)},
+                                  max_chars=10**7, db=db))
+    if not chunks:
+        return f"No announcement matches {which!r}. Use list_announcements to see their names."
+    files = sorted({c.get("doc_link") for c in chunks})
+    if len(files) > 1:
+        return f"{len(files)} announcements match {which!r}: {'; '.join(files)}. Ask with more of the name."
+    text = "\n".join(f"[page {c.get('page_number', '?')}] {c.get('text', '')}" for c in chunks)
+    return f"ANNOUNCEMENT: {files[0]}\n\n{text[:30000]}"
 
 # Tools an agent file can ask for by name in its "tools" list.
 NAMED_TOOLS = {**TEAM_TOOLS, **LIBRARY_TOOLS,
                "collaborators_data": ("every row of the Affiliation and Compliance tables. args: {}",
                                       lambda args: collaborators_data()),
-                "get_announcement": ('the funding announcement (rules, budget limits, dates) with this id. '
-                    'args: {"announcement_id": "e.g. RFA-HG-27-007"}',
-                    lambda args: get_announcement(str(args.get("announcement_id", "")))),
+                "get_announcement": ('the full text of one funding announcement (requirements, page limits, budget '
+                                    'limits, dates). args: {"which": "its id or words from its name, e.g. RFA-HG-27-007"}',
+                                    lambda args: get_announcement(args.get("which") or args.get("announcement_id", ""))),
+               "list_announcements": ("list the funding announcements in the database. args: {}",
+                                      lambda args: list_announcements()),
                "cv_status": ("who on the grant team has and has not submitted a CV, with each CV file name. args: {}",
                              lambda args: cv_status()),
                "make_budget_spreadsheet": (
