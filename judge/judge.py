@@ -931,6 +931,12 @@ class Judge:
                                                                         self._event, self.message))
                  for name, spec in agents["specialists"].items()}
         tools.update(TEAM_TOOLS)
+        tools["add_team_member"] = (TEAM_TOOLS["add_team_member"][0], self._add_team_member)
+        tools["create_application"] = (
+            "create a NEW application on the Applications page, owned by the signed-in user. Call this first "
+            "for a new application, then add the team with add_team_member using the id it returns. "
+            'args: {"name": "the name the user gave, e.g. Demo Team", "title": "optional longer title, '
+            'e.g. Demo Team (RHA announcement)"}', self._create_application)
         # Email: drafts are shown first, and sent only after the user approves them in a LATER message.
         self.turn, self.pending = 0, None
         tools["draft_cv_emails"] = (
@@ -1016,7 +1022,49 @@ class Judge:
         return json.dumps({"drafts": shown, "test_mode": bool(test_to),
                            "next": f"Show every draft (to, subject, message) and ask: 'Send these {len(drafts)} emails? "
                                    "Reply yes to send.' Nothing has been sent."})
-    
+
+    def _create_application(self, args):
+        """A new application on the Applications page, owned by the signed-in user, with the same id the
+        team list uses. The team is then added with add_team_member."""
+        name = str(args.get("name", "")).strip()
+        title = (str(args.get("title", "")).strip() or name)[:200]
+        app_id = request_key(name)
+        if not app_id:
+            return "ERROR: give the application a name."
+        if not self.user or not self.user.get("id") or self.user.get("role") == "guest":
+            return "ERROR: only a signed-in investigator can create an application."
+        try:
+            from backend import db as app_db
+        except ImportError:
+            return "ERROR: applications can only be created from the web app."
+        with app_db.db() as con:
+            if con.execute("SELECT 1 FROM applications WHERE id=?", (app_id,)).fetchone():
+                return f"Application {app_id} already exists. Add the team to it with add_team_member, using {app_id}."
+            now = app_db.now()
+            con.execute("INSERT INTO applications(id, owner_user_id, title, status, created_at, updated_at) "
+                        "VALUES(?,?,?,?,?,?)", (app_id, self.user["id"], title, "Incomplete", now, now))
+        return (f"Created application {app_id} ('{title}') on the Applications page, owned by "
+                f"{self.user.get('display_name')}. Now add the team with add_team_member, using {app_id}.")
+
+    def _add_team_member(self, args):
+        """add_team_member, then refresh the application's checklist so the new person sees it on their
+        Applications page."""
+        out = add_team_member(args.get("request_id", ""), args.get("person_id", ""),
+                              args.get("role", ""), args.get("invited_by", ""))
+        if out.startswith("ERROR") or not self.user:
+            return out
+        try:
+            from backend import db as app_db
+            from backend.checklist import refresh
+            app_id = request_key(args.get("request_id", ""))
+            with app_db.db() as con:
+                if con.execute("SELECT 1 FROM applications WHERE id=?", (app_id,)).fetchone():
+                    refresh(con, self.user, app_id)
+        except ImportError:
+            pass   # running outside the web app (command line): nothing to refresh
+        except Exception as e:
+            out += f" (Note: their checklist on the Applications page wasn't updated: {e})"
+        return out
     def _send_emails(self, args):
         """The approval check is here in code, so the AI can't send without the user's yes."""
         words = user_words(self.message)
