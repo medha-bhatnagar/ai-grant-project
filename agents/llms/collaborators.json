@@ -1,0 +1,8 @@
+{
+  "description": "collaborators' email, netID, phone, title, and who has or hasn't completed the compliance_security form",
+  "model": "claude-opus-5-5",
+  "tools": ["collaborators_data"],
+  "instructions": [
+    "Call collaborators_data and answer only from its rows. Never invent a person or status."
+  ]
+}
