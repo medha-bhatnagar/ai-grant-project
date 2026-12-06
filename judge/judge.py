@@ -747,13 +747,15 @@ def outlook_link(to, subject, body):
             "&".join(f"{k}={quote(v, safe='@')}" for k, v in (("to", to), ("subject", subject), ("body", body)) if v))
 
 
-def cv_email_drafts(sender=""):
+def cv_email_drafts(sender="", names=None):
     """A CV-request email for each team member who hasn't submitted a CV. In test mode (settings
     email_test_to, or EMAIL_TEST_TO) every draft goes to that address instead of the real person."""
     status = json.loads(cv_status())
     test_to = (os.environ.get("EMAIL_TEST_TO") or load_agents()["settings"].get("email_test_to") or "").strip()
     drafts = []
     for person in status["not_submitted"]:
+        if names and not any(n.lower() in person["name"].lower() for n in names):
+            continue
         last = re.findall(r"[A-Za-z]+", person["name"])[-1]
         subject = "CV / biosketch needed for the grant application"
         body = (f"Dear Dr. {last},\n\nWe are preparing the routing package for the grant application, and we have "
@@ -897,7 +899,8 @@ class Judge:
         tools["draft_cv_emails"] = (
             "write the CV-request email for each person who hasn't submitted a CV and hold it for approval. "
             "Nothing is sent. Show the drafts and ask the user to approve. "
-            'args: {"sender": "the signed-in user\'s name"}', self._draft_emails)
+            'args: {"sender": "the signed-in user\'s name", "names": ["only these people, e.g. Nina; '
+            'leave empty ONLY when the user asks to email everyone"]}', self._draft_emails)
         tools["send_approved_emails"] = (
             "send the drafts from draft_cv_emails by email, ONLY after the user approved them in their "
             "latest message ('yes, send them'). args: {}", self._send_emails)
@@ -917,7 +920,12 @@ class Judge:
         self.on_event(text)
 
     def _draft_emails(self, args):
-        drafts, test = cv_email_drafts(args.get("sender", ""))
+        names = args.get("names") or []
+        names = [names] if isinstance(names, str) else names
+        drafts, test = cv_email_drafts(args.get("sender", ""), names)
+        if names and not drafts:
+            self.pending = None
+            return f"No one matching {', '.join(names)} is missing a CV, so there is no one to email."
         if not drafts:
             self.pending = None
             return "Everyone on the team has submitted their CV, so there is no one to email."
