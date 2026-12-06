@@ -958,6 +958,10 @@ class Judge:
             "for a new application, then add the team with add_team_member using the id it returns. "
             'args: {"name": "the name the user gave, e.g. Demo Team", "title": "optional longer title, '
             'e.g. Demo Team (RHA announcement)"}', self._create_application)
+        tools["assign_document"] = (
+            "make ONE team member responsible for ONE document on an application; it appears on their Requirements "
+            "tab with an Upload button. args: {\"application_id\": str, \"person\": \"their name\", "
+            "\"document\": \"e.g. biosketch, budget, research strategy, specific aims\"}", self._assign_document)
         # Email: drafts are shown first, and sent only after the user approves them in a LATER message.
         self.turn, self.pending = 0, None
         tools["draft_cv_emails"] = (
@@ -1086,6 +1090,41 @@ class Judge:
         except Exception as e:
             out += f" (Note: their checklist on the Applications page wasn't updated: {e})"
         return out
+
+    def _assign_document(self, args):
+        """Give one team member a document to provide: it appears on their Requirements tab with an Upload button."""
+        app_id = request_key(args.get("application_id", ""))
+        who = str(args.get("person", "")).strip().lower()
+        what = str(args.get("document", "")).strip()
+        try:
+            from backend import db as app_db
+            from backend.forms import people_on_application
+            import doc_catalog
+        except ImportError:
+            return "ERROR: documents can only be assigned from the web app."
+        key = what if what in doc_catalog.DOCS else next(
+            (k for k in doc_catalog.ORDER if doc_catalog.matches(k, what)), None)
+        if not key:
+            return (f"ERROR: {what!r} isn't a known document. Known: "
+                    + ", ".join(d["title"] for d in doc_catalog.DOCS.values()))
+        with app_db.db() as con:
+            if not con.execute("SELECT 1 FROM applications WHERE id=?", (app_id,)).fetchone():
+                return f"ERROR: there's no application {app_id}. Create it first with create_application."
+            team, _ = people_on_application(con, app_id)
+            found = [p for p in team if who and who in str(p.get("name") or "").lower()]
+            if len(found) != 1:
+                return (f"ERROR: {len(found)} people on {app_id}'s team match {who!r}. Use their full name."
+                        if found else f"ERROR: no one called {who!r} is on {app_id}'s team. Add them first.")
+            p = found[0]
+            if not p.get("user_id"):
+                return f"ERROR: {p['name']} has no sign-in, so it can't be assigned. Check their netID in MariaDB."
+            d = doc_catalog.DOCS[key]
+            con.execute("""INSERT INTO requirement_items(application_id,doc_key,title,person_name,user_id,team_role,
+                           source,page_limit,created_at) VALUES(?,?,?,?,?,?,?,?,?)
+                           ON CONFLICT(application_id,doc_key,person_name) DO UPDATE SET user_id=excluded.user_id""",
+                        (app_id, key, d["title"], p["name"], p["user_id"], p.get("role"), "assigned",
+                         d.get("page_limit"), app_db.now()))
+        return f"Assigned '{d['title']}' on {app_id} to {p['name']}. It's on their Requirements tab with an Upload button."
     def _send_emails(self, args):
         """The approval check is here in code, so the AI can't send without the user's yes."""
         words = user_words(self.message)

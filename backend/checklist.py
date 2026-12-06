@@ -139,7 +139,7 @@ def build(con, user, application_id, opportunity_id, meta, documents=()):
                    title=excluded.title, user_id=excluded.user_id, team_role=excluded.team_role, source=excluded.source,
                    source_quote=excluded.source_quote, page_limit=excluded.page_limit, due_at=excluded.due_at""",
                 (application_id, opportunity_id, key, d["title"], name, user_id, role, source, quote, pages, due, _now()))
-    for row in con.execute("SELECT id, doc_key, person_name FROM requirement_items WHERE application_id=? AND status='To do'",
+    for row in con.execute("SELECT id, doc_key, person_name FROM requirement_items WHERE application_id=? AND status='To do' AND source<>'assigned'",
                            (application_id,)).fetchall():
         if (row["doc_key"], row["person_name"]) not in wanted:
             con.execute("DELETE FROM requirement_items WHERE id=?", (row["id"],))
