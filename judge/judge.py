@@ -890,6 +890,39 @@ class Judge:
             "one application in the web app: dates, team and whose form is answered, open checklist items, "
             "documents (team members see only their own items). args: {\"application_id\": str, e.g. SAMPLE-101}",
             lambda args: self._app_service("application", args.get("application_id", "")))
+        # Files attached in the chat (backend/chat_files.py). Reading, saving and filling act at once (the person
+        # asked); a revision is only a downloadable copy until the person approves saving it in a LATER message.
+        self.chat_session, self.pending_revision = "default", None
+        tools["read_chat_file"] = (
+            "read the text of a file the user attached in this chat (to answer questions about it or use it as a "
+            "reference). args: {\"file_id\": \"#12\"}",
+            lambda args: self._app_service("chat_read", args.get("file_id", "")))
+        tools["open_application_document"] = (
+            "bring one of an application's documents into this chat so you can read or revise it. "
+            "args: {\"document_id\": number}",
+            lambda args: self._app_service("chat_open", args.get("document_id", 0), self.chat_session))
+        tools["save_chat_file"] = (
+            "save an attached file into an application's documents (only when the user asks). args: "
+            "{\"file_id\": \"#12\", \"application_id\": \"SAMPLE-101\", \"name\": \"optional title\", "
+            "\"category\": \"optional, e.g. Biosketch\"}",
+            lambda args: self._app_service("chat_save", args.get("file_id", ""), args.get("application_id", ""),
+                                           args.get("name", ""), args.get("category", "")))
+        tools["fill_chat_file"] = (
+            "fill an attached fillable PDF form for a team member from saved answers and institutional data; it is "
+            "saved into the application and a DRAFT is made for a person to check. args: {\"file_id\": \"#12\", "
+            "\"application_id\": \"SAMPLE-101\", \"person\": \"team member's name (empty = the user)\"}",
+            lambda args: self._app_service("chat_fill", args.get("file_id", ""), args.get("application_id", ""),
+                                           args.get("person", "")))
+        tools["revise_chat_file"] = (
+            "make a revised COPY of an attached Word (.docx) document: exact text replacements and/or one font and "
+            "size for the body text. Nothing in the application changes. args: {\"file_id\": \"#12\", "
+            "\"edits\": [{\"find\": \"exact text in the file\", \"replace\": \"new text\"}], "
+            "\"font\": \"optional, e.g. Arial\", \"font_size\": \"optional, e.g. 11\"}",
+            self._revise_chat_file)
+        tools["save_revision"] = (
+            "save a revised copy as a NEW VERSION of the application document it came from, ONLY after the user "
+            "approved it in their latest message ('yes, save it'). args: {\"revision_id\": \"#13\"}",
+            self._save_revision)
         # Forms: the same two steps. preview shows who would get the form; send needs a yes in a LATER message.
         self.user, self.pending_forms = None, None   # the signed-in user (set by the web app)
         tools["preview_forms_to_send"] = (
@@ -904,6 +937,31 @@ class Judge:
 
     def _event(self, text):
         self.on_event(text)
+
+    def _revise_chat_file(self, args):
+        out = self._app_service("chat_revise", args.get("file_id", ""), args.get("edits"), args.get("font", ""),
+                                args.get("font_size"), self.chat_session)
+        if not out.startswith("ERROR"):
+            info = json.loads(out)
+            self.pending_revision = ({"turn": self.turn, "revision_id": info["revised_file"]}
+                                     if info.get("saved_to_application") else None)
+        return out
+
+    def _save_revision(self, args):
+        """The approval check is here in code, so the AI can't change an application document without a yes."""
+        words = user_words(self.message)
+        pending = self.pending_revision
+        if not pending:
+            return "ERROR: there is no revision waiting to be saved. Make one with revise_chat_file first."
+        if pending["turn"] >= self.turn:
+            return "ERROR: the user hasn't seen the revision yet. Show the changes and the link and ask; don't save."
+        if not APPROVE.search(words) or REFUSE.search(words):
+            return f"ERROR: the user's message ({words[:80]!r}) isn't a clear approval. Ask them to reply 'yes, save it'."
+        wanted = str(args.get("revision_id") or pending["revision_id"])
+        if wanted.lstrip("#") != str(pending["revision_id"]).lstrip("#"):
+            return f"ERROR: the revision waiting for approval is {pending['revision_id']}, not {wanted}."
+        self.pending_revision = None
+        return self._app_service("chat_save_revision", pending["revision_id"])
 
     def _app_service(self, name, *args):
         import form_builder

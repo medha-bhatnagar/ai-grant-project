@@ -253,7 +253,9 @@ app.include_router(checklist_router)
 from .team import router as team_router  # Applications page: start an application, add/remove team members
 app.include_router(team_router)
 from .fill import router as fill_router  # document filler: fill uploaded PDF forms from saved data
+from .chat_files import router as chat_files_router  # files attached to the AI chat
 app.include_router(fill_router)
+app.include_router(chat_files_router)
 
 
 class FrontendFiles(StaticFiles):

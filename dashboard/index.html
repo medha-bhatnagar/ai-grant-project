@@ -160,11 +160,19 @@ function md(text){
    Sends each message to the AI Judge (POST /api/chat, signed-in users only) with what the user is looking at. */
 function makeChat(id,greeting){
   const r=document.createElement('aside');r.id=id;r.className='card chat';
-  r.innerHTML=`<h2 style="margin:0">Assistant</h2><span class="sm mut about"></span><div class="log" role="log" aria-live="polite"><div class="msg bot"></div></div><form class="send"><label class="sr" for="${id}-in">Message</label><input class="inp" id="${id}-in" placeholder="Ask a question" autocomplete="off"><button class="btn p" type="submit">Send</button></form>`;
+  r.innerHTML=`<h2 style="margin:0">Assistant</h2><span class="sm mut about"></span><div class="log" role="log" aria-live="polite"><div class="msg bot"></div></div><form class="send"><label class="btn attach" title="Attach a Word, PDF or text file for the assistant to read, fill or revise">📎<span class="sr">Attach a file</span><input type="file" class="sr" accept=".docx,.pdf,.txt,.md"></label><label class="sr" for="${id}-in">Message</label><input class="inp" id="${id}-in" placeholder="Ask a question" autocomplete="off"><button class="btn p" type="submit">Send</button></form>`;
   const log=$('.log',r),session=id+'-'+Math.random().toString(36).slice(2,10);let about='';
   log.children[0].textContent=greeting;
   r.setAbout=t=>{about=t||'';$('.about',r).textContent=t?'Asking about: '+t:''};
   const say=(cls,text)=>{const m=document.createElement('div');m.className='msg '+cls;m.textContent=text;log.append(m);log.scrollTop=log.scrollHeight;return m};
+  $('input[type=file]',r).onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+    const m=say('me','📎 '+f.name+' (uploading…)');
+    try{const fd=new FormData();fd.append('file',f);fd.append('session_id',session);
+      const res=await fetch('/api/chat-files',{method:'POST',credentials:'same-origin',body:fd});
+      if(!res.ok)throw new Error(await apiError(res));const d=await res.json();
+      m.textContent=`📎 ${d.name} (${d.kind}) attached as #${d.id}.`;
+      say('bot',`I have ${d.name}. Ask me about it, or ask me to fill it, revise it or save it to an application. It stays private to this chat until you ask me to save it.`)}
+    catch(err){m.textContent=`📎 ${f.name}: couldn't attach it. ${err.message}`}};
   $('form',r).onsubmit=async e=>{e.preventDefault();const i=$('.send input',r),btn=$('.send button',r),v=i.value.trim();if(!v)return;
     say('me',v);i.value='';btn.disabled=true;
     const b=say('bot','Thinking... the assistant may take a minute.');

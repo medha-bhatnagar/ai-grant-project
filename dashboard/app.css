@@ -357,3 +357,5 @@ button.link{background:none;border:0;padding:0;font:inherit;color:var(--ink);tex
 .fill-list select.inp{width:auto;min-height:44px;max-width:260px}
 .fill-report{overflow-x:auto}
 .team-done{margin:18px 0 4px;font-size:.95rem}
+.chat .send .attach{cursor:pointer;padding-inline:12px;flex:none}
+.chat .send .attach:focus-within{outline:2px solid currentColor;outline-offset:2px}

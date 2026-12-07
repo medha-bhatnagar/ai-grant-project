@@ -28,9 +28,13 @@ def chat(body: ChatIn, user=Depends(signed_in)):
     session = f"{user['login_id']}:{body.session_id}"[:200]
     who = f"signed in as {user['display_name']} ({'SPS staff' if user['role'] == 'sps' else 'investigator'})"
     context = f"{body.context}; {who}" if body.context else who   # so emails are signed by the right person
+    from .chat_files import context_line   # the files attached in this chat, so the assistant knows their numbers
+    files = context_line(user, body.session_id)
+    context = f"{context}; {files}" if files else context
     # The form tools act as this user, with the same permission checks as the My forms pages.
     judge = judge_server.sessions.get(session) or judge_server.sessions.setdefault(session, judge_server.Judge())
     judge.user = {k: user.get(k) for k in ("id", "login_id", "display_name", "email", "role", "session_application_id")}
+    judge.chat_session = body.session_id[:100]   # which chat's attached files (backend/chat_files.py)
     return judge_server.chat(judge_server.ChatIn(session_id=session, message=body.message, context=context))
 
 

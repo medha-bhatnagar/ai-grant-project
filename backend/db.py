@@ -155,6 +155,13 @@ CREATE TABLE IF NOT EXISTS filled_documents(   -- each draft the document filler
 CREATE TABLE IF NOT EXISTS application_archive(   -- archived applications: hidden everywhere, kept until deleted
   application_id TEXT PRIMARY KEY REFERENCES applications(id), archived_by INTEGER REFERENCES users(id),
   archived_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_files(   -- files attached to the AI chat (backend/chat_files.py); private to the person
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), session_id TEXT NOT NULL,
+  name TEXT NOT NULL, storage_key TEXT NOT NULL, content_type TEXT, size_bytes INTEGER,
+  kind TEXT NOT NULL DEFAULT 'upload',      -- upload | opened (from an application document) | revision
+  source_file_id INTEGER REFERENCES chat_files(id),
+  application_id TEXT REFERENCES applications(id), document_id INTEGER REFERENCES documents(id),
+  created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS application_dates(   -- deadlines read from the announcement
   application_id TEXT NOT NULL REFERENCES applications(id),
   kind TEXT NOT NULL,                     -- sponsor_due | sps_internal
