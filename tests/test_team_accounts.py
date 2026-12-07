@@ -75,7 +75,7 @@ def test_custom_emails_only_to_team_accounts(team_file):
         {"to": "Person Two", "subject": "Budget", "body": "The draft is ready."},
         {"to": "tst00001", "subject": "Budget", "body": "Copy for me."}]}))
     assert [d["to"] for d in out["drafts"]] == ["Test Person Two <two@example.edu>", "Test Person One <one@example.edu>"]
-    assert out["replies_go_to"] == "one@example.edu" and "Sent by Test Person One" in out["drafts"][0]["body"]
+    assert out["replies_go_to"] == "one@example.edu" and "Sent by Test Person One from HuskyGrant" in out["drafts"][0]["body"]
     # a demo person, real faculty in the table, or an unknown name can't be emailed; nothing is drafted
     err = j._draft_custom_emails({"emails": [{"to": "Maria Alvarez", "subject": "s", "body": "b"}]})
     assert err.startswith("ERROR") and j.pending is None

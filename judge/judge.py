@@ -1015,7 +1015,7 @@ class Judge:
                                 + (f" ({names})" if names else ""))
                 continue
             person = matches[0]
-            text = body + (f"\n\nSent by {sender_name} from the Grant Application Assistant." if sender_name else "")
+            text = body + (f"\n\nSent by {sender_name} from HuskyGrant." if sender_name else "")
             drafts.append({"to_name": person["name"], "to_email": person["email"], "subject": subject,
                            "body": text, "reply_to": reply_to, "outlook_link": outlook_link(person["email"], subject, text)})
         if problems:
