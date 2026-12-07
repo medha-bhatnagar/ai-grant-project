@@ -173,7 +173,7 @@ function makeChat(id,greeting){
       m.textContent=`📎 ${d.name} (${d.kind}) attached as #${d.id}.`;
       say('bot',`I have ${d.name}. Ask me about it, or ask me to fill it, revise it or save it to an application. It stays private to this chat until you ask me to save it.`)}
     catch(err){m.textContent=`📎 ${f.name}: couldn't attach it. ${err.message}`}};
-  $('form',r).onsubmit=async e=>{e.preventDefault();const i=$('.send input',r),btn=$('.send button',r),v=i.value.trim();if(!v)return;
+  $('form',r).onsubmit=async e=>{e.preventDefault();const i=$('.send input.inp',r),btn=$('.send button',r),v=i.value.trim();if(!v)return;
     say('me',v);i.value='';btn.disabled=true;
     const b=say('bot','Thinking... the assistant may take a minute.');
     try{
