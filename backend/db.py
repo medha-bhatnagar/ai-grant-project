@@ -213,6 +213,7 @@ def init_db():
             con.execute("ALTER TABLE sessions ADD COLUMN application_id TEXT")
         con.execute("DELETE FROM sessions WHERE expires_at < ?", (now(),))
     seed_users()
+    seed_users_from_mariadb()
 
 
 def _migrate_users_role_constraint(con):
