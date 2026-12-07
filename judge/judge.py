@@ -609,6 +609,19 @@ PEOPLE_FILE = next((p for p in (HERE / "people.json", HERE.parent / "people.json
                    HERE.parent / "people.json")
 TEAM_ROLES = ("PI", "Co-Investigator", "Collaborator")
 
+def collaborators_data():
+    """Every row of the MariaDB Collaborators tables (read only)."""
+    import pymysql
+    conn = pymysql.connect(host="127.0.0.1", port=int(os.environ.get("MYSQL_PORT", 3306)),
+                           user=os.environ.get("MYSQL_USER", "grantai_ro"),
+                           password=os.environ.get("MYSQL_PASSWORD", ""),
+                           database="Collaborators", cursorclass=pymysql.cursors.DictCursor)
+    with conn, conn.cursor() as cur:
+        out = {}
+        for table in ("AFFILIATION", "COMPLIANCE"):
+            cur.execute(f"SELECT * FROM `{table}` LIMIT 500")
+            out[table] = cur.fetchall()
+    return json.dumps(out, default=str)
 
 def load_people():
     """The people directory: everyone in the MariaDB Collaborators AFFILIATION table. MariaDB only."""
