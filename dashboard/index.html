@@ -467,7 +467,8 @@ async function liveCollaboration(root, role, reqId, initialDocId=null, apps=null
 /* ---------- PI page ---------- */
 let ME=null;
 let MY_APPS=null;   // the signed-in investigator's real applications (from the API)
-const PI_COLLAB=false;   // the PI's Collaboration tab is hidden for now (guests and SPS still have it); set true to bring it back
+const PI_COLLAB=false;       // the PI's Collaboration tab is hidden for now (guests and SPS still have it); set true to bring it back
+const SPS_TEMPLATES=false;   // SPS's Form templates tab is hidden for now; set true to bring it back
 const pi={tab:'col',lay:'A',open:false};
 const piChat=makeChat('chat-pi','👋 Hi! How can I help you today? I can start a new application with you step by step, build your team, make a budget spreadsheet, or check requirements, CVs, formatting and deadlines.');
 const left=()=>CHECK.filter(i=>i.status!=='Done').length||null;
@@ -1101,7 +1102,8 @@ async function renderStaff(){
     const selected=st.apps.find(a=>a.id===st.sel)||st.apps[0]||null;
     st.sel=selected?.id||null;
 
-    drawTabs($('#s-tabs'),[['req','Applications'],['tpl','Form templates'],['dl','Deadlines']],st.top,id=>{st.top=id;renderStaff()},id=>'sn-'+id);
+    if(!SPS_TEMPLATES&&st.top==='tpl')st.top='req';
+    drawTabs($('#s-tabs'),[['req','Applications'],...(SPS_TEMPLATES?[['tpl','Form templates']]:[]),['dl','Deadlines']],st.top,id=>{st.top=id;renderStaff()},id=>'sn-'+id);
     $('#sn-req').hidden=st.top!=='req';
     $('#sn-dl').hidden=st.top!=='dl';
     $('#sn-tpl').hidden=st.top!=='tpl';
