@@ -152,7 +152,7 @@ def test_co_investigators_get_research_plan_and_budget_uploads(pi1, pi2):
     r = pi2.post(f"/api/checklist/items/{plan['id']}/upload", files={"file": ("plan.pdf", PDF_BYTES, "application/pdf")})
     assert r.status_code == 200 and r.json()["status"] == "Done"
     budget = theirs["coi_budget"]
-    assert budget["title"] == "Budget (your part)"
+    assert budget["title"] == "Budget for their part of the work"
     r = pi2.post(f"/api/checklist/items/{budget['id']}/upload", files={"file": ("budget.pdf", PDF_BYTES, "application/pdf")})
     assert r.status_code == 200 and r.json()["status"] == "Done"
     pi_items = {(i["doc_key"], i["person_name"]): i for i in items(pi1)}

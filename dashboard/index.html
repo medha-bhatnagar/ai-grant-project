@@ -542,9 +542,10 @@ async function renderReq(){
     const box=$('#team-check',root);if(!box||!MY_APPS.length)return;
     const parts=await Promise.all(MY_APPS.map(a=>api(`/api/checklist/applications/${encodeURIComponent(a.id)}`).catch(()=>null)));
     box.innerHTML=parts.filter(p=>p&&p.items.some(i=>i.user_id!==ME.id)).map(p=>{
-      const others=p.items.filter(i=>i.user_id!==ME.id),open=others.filter(i=>i.status!=='Done');
-      return `<div class="card"><h3>Your team's items: ${esc(p.application.id)}</h3><span class="sm mut">${others.length-open.length} of ${others.length} done. You can upload or mark items for them too.</span>
-        ${open.map(i=>itemRow(i,{showWho:true})).join('')||'<p class="sm mut">Everyone is done.</p>'}</div>`}).join('');
+      const others=p.items.filter(i=>i.user_id!==ME.id),open=others.filter(i=>i.status!=='Done'),done=others.filter(i=>i.status==='Done');
+      return `<div class="card"><h3>Your team's items: ${esc(p.application.id)}</h3><span class="sm mut">${done.length} of ${others.length} done. You can upload or mark items for them too.</span>
+        ${open.map(i=>itemRow(i,{showWho:true})).join('')||'<p class="sm mut">Everyone is done.</p>'}
+        ${done.length?`<h4 class="team-done">Done by the team (${done.length})</h4>${done.map(i=>itemRow(i,{showWho:true})).join('')}`:''}</div>`}).join('');
     wireItems(box,()=>renderReq());
   }
 }
