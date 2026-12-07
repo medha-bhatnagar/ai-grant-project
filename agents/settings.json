@@ -2,6 +2,8 @@
   "ollama_url": "http://localhost:11434",
   "mongo_url": "mongodb://localhost:27017",
   "mongo_db": "grants",
+  "files_dbs": ["grant_rag"],
+  "_files_note": "The MongoDB databases whose files the Files specialist may READ (every collection). Never written to. Override with FILES_DBS (comma-separated).",
   "library_db": "team44_shc22039_demo",
   "library_collection": "past_submissions",
   "_library_note": "The team's library of past grant applications (chunks made by the team's uploader). Read only: the Judge never writes there. Override with LIBRARY_DB / LIBRARY_COLLECTION.",

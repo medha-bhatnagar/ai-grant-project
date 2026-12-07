@@ -226,6 +226,9 @@ def _save(con, row, answers, prefilled, user):
                            value_json=excluded.value_json, source=excluded.source, updated_at=excluded.updated_at""",
                         (row["id"], key, json.dumps(value), "prefill-confirmed" if key in prefilled else "user", now))
     con.execute("UPDATE form_assignments SET status='In progress', updated_at=? WHERE id=?", (now, row["id"]))
+    if row["kind"] == "general":   # the General form is the investigator's profile: keep MariaDB in step
+        from .profiles import update_from_general_form
+        update_from_general_form(user, answers)
 
 
 def _body_answers(body):

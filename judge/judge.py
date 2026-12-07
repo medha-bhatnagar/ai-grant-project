@@ -60,11 +60,19 @@ def setting(name):
 PROTECTED_DBS = {"grant_rag", "affiliation", "admin", "local", "config"}
 
 
+def files_dbs():
+    """The MongoDB databases whose files the Judge may READ (FILES_DBS, comma-separated, or
+    settings.files_dbs). Default: grant_rag, the team's database of uploaded documents."""
+    raw = os.environ.get("FILES_DBS") or load_agents()["settings"].get("files_dbs") or ["grant_rag"]
+    names = raw.split(",") if isinstance(raw, str) else raw
+    return [n.strip() for n in names if n and n.strip()]
+
+
 def write_db():
     """The database the Judge may write to, or an error if it's set to a protected one."""
     name = setting("mongo_db")
     library = (os.environ.get("LIBRARY_DB") or load_agents()["settings"].get("library_db") or "").lower()
-    if name.lower() in PROTECTED_DBS or name.lower() == library:
+    if name.lower() in PROTECTED_DBS or name.lower() == library or name.lower() in {d.lower() for d in files_dbs()}:
         raise PermissionError(f"Refusing to write to the team database {name!r}. "
                               f"Set mongo_db (or MONGO_DB) to a database of our own, like 'grants'.")
     return name
@@ -168,7 +176,8 @@ def chat_text(model, system, user_text):
 # ============================================================================ database (mongosh)
 
 QUERY_OPS = ("collections", "layout", "request", "sample", "find", "count", "aggregate",
-             "library_list", "library_read", "library_search")
+             "library_list", "library_read", "library_search", "files_list", "files_read", "files_search")
+FILES_OPS = ("files_list", "files_read", "files_search")   # every collection of a database (or one, if named)
 FORBIDDEN = {"$out", "$merge", "$function", "$accumulator", "$where"}  # write data or run code
 MONGOSH = (os.environ.get("MONGOSH") or shutil.which("mongosh")
            or str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "mongosh" / "mongosh.exe"))
@@ -177,6 +186,7 @@ MONGOSH = (os.environ.get("MONGOSH") or shutil.which("mongosh")
 MONGOSH_SCRIPT = r"""
 const a = EJSON.parse(process.env.JUDGE_ARGS);
 const d = db.getSiblingDB(process.env.JUDGE_DB);
+const cols = () => a.collection ? [a.collection] : d.getCollectionNames().filter(n => !n.startsWith("system."));
 let out;
 if (a.op === "collections") out = d.getCollectionNames();
 else if (a.op === "layout") out = Object.fromEntries(d.getCollectionNames().map(
@@ -209,6 +219,33 @@ else if (a.op === "library_read") out = d.getCollection(a.collection).find({$or:
   .sort({doc_link: 1, chunk_id: 1}).limit(400).toArray();
 else if (a.op === "library_search") out = d.getCollection(a.collection).find({text: {$regex: a.q, $options: "i"}},
     {_id: 0, text: 1, page_number: 1, document_title: 1, principal_investigator: 1}).limit(12).toArray();
+// Every file in the database: documents stored as chunks with a doc_link (the uploader's format). Read only,
+// and never the embeddings (384 numbers per chunk).
+else if (a.op === "files_list") {
+  out = [];
+  for (const c of cols()) out = out.concat(d.getCollection(c).aggregate([
+      {$match: {doc_link: {$exists: true}}},
+      {$group: {_id: "$doc_link", title: {$first: "$document_title"}, doc_type: {$first: "$doc_type"},
+                funding_source: {$first: "$funding_source"}, chunks: {$sum: 1}}},
+      {$sort: {_id: 1}}, {$limit: 2000}]).toArray()
+    .map(x => ({collection: c, file: x._id, title: x.title, doc_type: x.doc_type,
+                funding_source: x.funding_source, chunks: x.chunks})));
+}
+else if (a.op === "files_read") {
+  out = [];
+  for (const c of cols()) out = out.concat(d.getCollection(c).find({$or: [
+      {doc_link: {$regex: a.q, $options: "i"}}, {document_title: {$regex: a.q, $options: "i"}}]},
+      {_id: 0, embedding: 0}).limit(3000).toArray().map(x => Object.assign({collection: c}, x)));
+}
+else if (a.op === "files_search") {
+  out = [];
+  for (const c of cols()) {
+    if (out.length >= 15) break;
+    out = out.concat(d.getCollection(c).find({text: {$regex: a.q, $options: "i"}},
+        {_id: 0, text: 1, doc_link: 1, chunk_id: 1, page_number: 1, document_title: 1})
+      .limit(15 - out.length).toArray().map(x => Object.assign({collection: c}, x)));
+  }
+}
 print(EJSON.stringify(out, undefined, 0, {relaxed: true}));
 """
 
@@ -254,7 +291,13 @@ def check_query(args):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", str(args.get("id", ""))):
             raise QueryError("id must be a plain request id")
         return {"op": op, "id": args["id"]}
-    if op not in ("collections", "layout"):
+    if op in FILES_OPS:
+        name = str(args.get("collection") or "")
+        if name and not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", name):
+            raise QueryError("collection must be a plain collection name")
+        if name:
+            clean["collection"] = name
+    elif op not in ("collections", "layout"):
         name = str(args.get("collection", ""))
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", name):
             raise QueryError("collection must be a plain collection name")
@@ -262,7 +305,7 @@ def check_query(args):
         # Small models often ask for 1 record and miss the rest (a request has a budget per year,
         # a document has several sections), so every lookup returns at least MIN_DOCS.
         clean["limit"] = max(MIN_DOCS, min(int(args.get("limit") or MIN_DOCS), MAX_DOCS))
-    if op in ("library_read", "library_search"):
+    if op in ("library_read", "library_search", "files_read", "files_search"):
         text = str(args.get("q", "")).strip()
         if not 2 <= len(text) <= 200:
             raise QueryError("q must be 2 to 200 characters of plain text")
@@ -370,6 +413,86 @@ def search_past_grants(words):
     return run_query({"op": "library_search", "collection": collection, "q": words}, max_chars=12000, db=db)
 
 
+# ============================================================================ every file in MongoDB
+# The documents the team uploaded (Database/upload.py: announcements, applications, past_submissions, ...),
+# in the databases listed by files_dbs(). Read only, like everything the LLMs touch.
+
+def _chunk_order(chunk):
+    m = re.search(r"#(\d+)$", str(chunk.get("chunk_id", "")))
+    return int(m.group(1)) if m else 0
+
+
+def list_files(collection=""):
+    """Every file in every files database: database, collection, file name, type and size in chunks."""
+    lines = []
+    for name in files_dbs():
+        try:
+            found = json.loads(run_query({"op": "files_list", "collection": collection}, max_chars=10**8, db=name))
+        except QueryError as e:
+            lines.append(f"[{name}] can't be read: {e}")
+            continue
+        for f in found:
+            extra = ", ".join(str(v) for v in (f.get("title"), f.get("doc_type"), f.get("funding_source")) if v)
+            lines.append(f"{name}/{f['collection']}: {f['file']} ({extra + ', ' if extra else ''}{f['chunks']} chunks)")
+    if not lines:
+        return "No files found in " + ", ".join(files_dbs()) + "."
+    text = f"{len(lines)} files:\n" + "\n".join(lines)
+    return text if len(text) <= 20000 else text[:20000] + "\n... (more files: name a collection or use search_files)"
+
+
+def read_file(which, collection=""):
+    """The full text of one file, found by words from its file name (doc_link) or title."""
+    by_file = {}
+    for name in files_dbs():
+        try:
+            chunks = json.loads(run_query({"op": "files_read", "collection": collection, "q": which},
+                                          max_chars=10**8, db=name))
+        except QueryError as e:
+            return f"ERROR: {name} can't be read: {e}"
+        for c in chunks:
+            by_file.setdefault((name, c.get("collection"), c.get("doc_link")), []).append(c)
+    if not by_file:
+        return f"No file matches {which!r}. Use list_files to see the file names."
+    if len(by_file) > 1:
+        names = "; ".join(f"{d}/{c}: {f}" for d, c, f in list(by_file)[:25])
+        return f"{len(by_file)} files match {which!r}: {names}. Ask again with more of the file name."
+    (name, coll, link), chunks = next(iter(by_file.items()))
+    chunks.sort(key=_chunk_order)
+    text = "\n".join((f"[page {c['page_number']}] " if c.get("page_number") else "") + c.get("text", "") for c in chunks)
+    if len(text) > 30000:
+        text = text[:30000] + "\n... (the rest is cut off: use search_files for a specific part)"
+    meta = {k: v for k, v in chunks[0].items() if k not in ("text", "chunk_id", "page_number", "collection")
+            and isinstance(v, (str, int, float))}
+    return f"FILE: {name}/{coll}/{link}\nDETAILS: {json.dumps(meta, default=str)}\n\n{text}"
+
+
+def search_files(words, collection=""):
+    out = []
+    for name in files_dbs():
+        try:
+            hits = json.loads(run_query({"op": "files_search", "collection": collection, "q": words},
+                                        max_chars=10**8, db=name))
+        except QueryError as e:
+            out.append({"database": name, "error": str(e)})
+            continue
+        out += [{"database": name, **h} for h in hits]
+    text = json.dumps(out[:30], ensure_ascii=False)
+    return text if len(text) <= 12000 else text[:12000] + " ... (shortened: use a more specific phrase)"
+
+
+FILES_TOOLS = {
+    "list_files": ('list every file stored in the MongoDB database (announcements, applications, past submissions, ...). '
+                   'args: {"collection": "optional: only this collection"}',
+                   lambda args: list_files(str(args.get("collection") or ""))),
+    "read_file": ('read the whole text of one file. args: {"which": "words from its file name or title", '
+                  '"collection": "optional"}',
+                  lambda args: read_file(str(args.get("which", "")), str(args.get("collection") or ""))),
+    "search_files": ('find passages in any file that contain these exact words. '
+                     'args: {"words": "a short phrase", "collection": "optional"}',
+                     lambda args: search_files(str(args.get("words", "")), str(args.get("collection") or ""))),
+}
+
+
 LIBRARY_TOOLS = {
     "list_past_grants": ("list every past grant in the team's library (title, PI, organization). args: {}",
                          lambda args: list_past_grants()),
@@ -469,6 +592,8 @@ def ask_specialist(name, question, on_event=print, user_message=""):
         instructions.append(database_layout())
     if spec.get("library"):
         tools.update(LIBRARY_TOOLS)
+    if spec.get("files"):
+        tools.update(FILES_TOOLS)
     tools.update(_named_tools(spec))
     return Final(Agent(f"{name} specialist", spec["model"], instructions, tools, on_event).ask(question))
 

@@ -32,6 +32,12 @@ services:
       GUEST_CODE_MINUTES: ${GUEST_CODE_MINUTES:-10}
       MONGO_DB: ${MONGO_DB:-grants}                          # the Judge's own database; never grant_rag
       MONGO_URL: ${MONGO_URL:-}                              # optional: a database address with a password
+      FILES_DBS: ${FILES_DBS:-grant_rag}                     # MongoDB databases whose files the Judge may read
+      MARIADB_HOST: ${MARIADB_HOST:-127.0.0.1}               # investigator profiles (backend/profiles.py)
+      MARIADB_PORT: ${MARIADB_PORT:-3306}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-affiliation}
+      MARIADB_USER: ${MARIADB_USER:-grant_app}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`, kept in .env
       GMAIL_SENDER: ${GMAIL_SENDER:-}                        # Gmail sending for the chat's emails
       GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}                  # (see judge/mailer.py)

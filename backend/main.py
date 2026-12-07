@@ -32,6 +32,8 @@ async def lifespan(app):
     init_collaboration()
     from .forms import init as init_forms
     init_forms()
+    from .profiles import init as init_profiles   # investigator profiles in MariaDB
+    init_profiles()
     if config.AUTH_PROVIDER == "demo":   # fictional administrator data, for development and demos only
         from .institution_data import load_seed
         with db.db() as con:
@@ -80,6 +82,8 @@ def finish(request: Request, who, provider):
         return RedirectResponse("/?login_error=wrong_entrance#login", 303)
     token = db.create_session(user["id"])
     db.log_event(provider, user["login_id"], True)
+    from .profiles import ensure_profile
+    ensure_profile(user)   # every investigator has a MariaDB profile
     resp = RedirectResponse("/#" + ("staff" if user["role"] == "sps" else "pi"), 303)
     resp.set_cookie("session", token, httponly=True, samesite="lax", secure=config.COOKIE_SECURE,
                     max_age=config.SESSION_HOURS * 3600)
@@ -254,6 +258,8 @@ from .team import router as team_router  # Applications page: start an applicati
 app.include_router(team_router)
 from .fill import router as fill_router  # document filler: fill uploaded PDF forms from saved data
 app.include_router(fill_router)
+from .profiles import router as profiles_router  # investigator profiles (MariaDB)
+app.include_router(profiles_router)
 
 
 class FrontendFiles(StaticFiles):
