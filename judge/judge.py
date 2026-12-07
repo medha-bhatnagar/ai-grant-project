@@ -611,10 +611,22 @@ TEAM_ROLES = ("PI", "Co-Investigator", "Collaborator")
 
 
 def load_people():
+    """The people directory: everyone in the MariaDB Collaborators AFFILIATION table. MariaDB only."""
     try:
-        return json.loads(PEOPLE_FILE.read_text(encoding="utf-8"))["people"]
-    except (OSError, ValueError, KeyError):
+        rows = json.loads(collaborators_data())["AFFILIATION"]
+    except Exception as e:
+        print(f"people: can't read the MariaDB Collaborators database ({e})", flush=True)
         return []
+    people = []
+    for r in rows:
+        low = {k.lower(): v for k, v in r.items()}
+        name, netid = str(low.get("name") or "").strip(), str(low.get("netid") or "").strip()
+        if name:
+            people.append({"id": netid or name, "login_id": netid.lower(), "name": name,
+                           "title": str(low.get("title") or low.get("affiliation") or "").strip(),
+                           "department": "", "institution": "UConn Health",
+                           "email": str(low.get("email") or "").strip(), "can_be_pi": True})
+    return people
 
 
 def find_person(query):
