@@ -305,3 +305,54 @@ def remove_person(application_id: str, person_id: str, user=Depends(current_user
         _activity(con, user["id"], application_id, None, "team_member_removed", {"person_id": person_id})
     return {"ok": True, "message": message}
 
+
+
+# ============================================================================ the chat's view of applications
+# The Judge reads applications from here (they live in this app's SQLite, not in MongoDB), with the same
+# permission checks as the Applications tab: your own applications in full; ones you help with, only your part.
+
+def _chat_applications(user):
+    """The signed-in person's applications, as the Applications tab lists them (owned + helping with)."""
+    if user.get("role") == "guest":
+        return "ERROR: guests can only see the application they were invited to, on its page."
+    rows = my_applications(user=user)
+    if not rows:
+        return "You have no applications yet. Start one on the Applications page, or ask me to create one."
+    keep = ("id", "title", "status", "opportunity_id", "mine", "owner_name", "my_role", "team_size", "answered",
+            "my_items", "my_done", "dates")
+    return [{k: r.get(k) for k in keep if r.get(k) is not None} for r in rows]
+
+
+def _chat_application(user, application_id):
+    """One application: in full for its owner or SPS; for a team member, the dates and their own items."""
+    application_id = str(application_id or "").strip().upper()
+    with db.db() as con:
+        app = con.execute("SELECT * FROM applications WHERE id=?", (application_id,)).fetchone()
+        if not app:
+            return f"ERROR: there is no application {application_id!r}. Use my_applications to see the ids."
+        items = lambda where, args: [dict(r) for r in con.execute(
+            "SELECT title, person_name, team_role, status, due_at FROM requirement_items WHERE application_id=? "
+            + where + " ORDER BY status DESC, person_name, title", (application_id, *args))]
+        if user["role"] == "sps" or app["owner_user_id"] == user["id"]:
+            page = _page(con, user, app)
+            docs = con.execute("SELECT name, category, status FROM documents WHERE application_id=? ORDER BY updated_at DESC",
+                               (application_id,)).fetchall()
+            return {**page["application"], "dates": page["dates"],
+                    "team": [{"name": p["name"], "role": p["role"], "form": p["status"]} for p in page["team"]],
+                    "questions": page["questions"],
+                    "checklist_open": items("AND status<>'Done'", ()),
+                    "checklist_done": len(items("AND status='Done'", ())),
+                    "documents": [dict(d) for d in docs][:30]}
+        mine = items("AND user_id=?", (user["id"],))
+        if not mine and not con.execute("SELECT 1 FROM form_assignments WHERE application_id=? AND user_id=?",
+                                        (application_id, user["id"])).fetchone():
+            return "ERROR: you're not on this application's team, so you can't see it."
+        d = checklist_dates(con, application_id)
+        return {"id": application_id, "title": app["title"], "status": app["status"],
+                "opportunity_id": _opportunity(con, application_id),
+                "dates": {"team_due": team_due(con, application_id), "sps_internal": d.get("sps_internal"),
+                          "sponsor_due": d.get("sponsor_due")},
+                "my_checklist": mine, "note": "You help with this application; only your own items are shown."}
+
+
+form_builder.SERVICE.update({"applications": _chat_applications, "application": _chat_application})

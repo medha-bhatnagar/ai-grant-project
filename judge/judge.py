@@ -880,6 +880,16 @@ class Judge:
         tools["send_approved_emails"] = (
             "send the drafts from draft_cv_emails or draft_custom_emails by email, ONLY after the user approved "
             "them in their latest message ('yes, send them'). args: {}", self._send_emails)
+        # The user's own applications, as the web app's Applications tab shows them (they live in the app's
+        # SQLite database, not in MongoDB). Same permission checks as the page.
+        tools["my_applications"] = (
+            "list the signed-in user's applications in the web app (the ones they own and the ones they help "
+            "with), with announcement, dates and how many teammates have answered. args: {}",
+            lambda args: self._app_service("applications"))
+        tools["application_status"] = (
+            "one application in the web app: dates, team and whose form is answered, open checklist items, "
+            "documents (team members see only their own items). args: {\"application_id\": str, e.g. SAMPLE-101}",
+            lambda args: self._app_service("application", args.get("application_id", "")))
         # Forms: the same two steps. preview shows who would get the form; send needs a yes in a LATER message.
         self.user, self.pending_forms = None, None   # the signed-in user (set by the web app)
         tools["preview_forms_to_send"] = (
@@ -894,6 +904,16 @@ class Judge:
 
     def _event(self, text):
         self.on_event(text)
+
+    def _app_service(self, name, *args):
+        import form_builder
+        if not self.user or name not in form_builder.SERVICE:
+            return "ERROR: applications can only be read by a signed-in user in the web app."
+        try:
+            out = form_builder.SERVICE[name](self.user, *args)
+        except Exception as e:
+            return f"ERROR: {getattr(e, 'detail', None) or e}"
+        return out if isinstance(out, str) else json.dumps(out, default=str)
 
     def _draft_emails(self, args):
         drafts, test = cv_email_drafts(args.get("sender", ""))
