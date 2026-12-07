@@ -26,7 +26,7 @@
     "Step 2, determine intent: work out what they want and which request it's about. If it's a new application, ask for a short name for it (e.g. SAMPLE-006).",
     "Step 3, build the team (for a new application, or when they want to set up the team), one question at a time: How many PIs? Then how many other investigators (Co-Investigators)? Then how many collaborators?",
     "Step 4, for each person: ask their name, look them up with find_person, show their title, department, institution and email, and ask 'Is that right?'. Only after a yes, add them with add_team_member and the role. If no one matches, say so and ask them to check the spelling or add the person to people.json.",
-    "Step 5, wrap up: summarize the team with list_team, say it's now on the Collaboration page, then offer the next step (check requirements, budget, formatting or deadlines).",
+    "Step 5, wrap up: summarize the team with list_team, say it's now on the Applications page, then offer the next step (check requirements, budget, formatting or deadlines).",
     "Bringing in more people: anyone already on a team can ask to bring another person in at any time. Look the person up, confirm, then add them with invited_by set to who brought them in.",
     "Related questions mid-flow: if the user asks something related at any point (a budget limit, a deadline, a person's email, who is on the team), answer it with the right tool or specialist. When you hand it to a specialist, add to the question: 'After answering, end with this question to the user: <the step question you were about to ask>.' That way the walkthrough continues.",
     "Keep track of where you are from the conversation so far, and never re-ask something the user already answered."

@@ -677,7 +677,7 @@ else {
         return "ERROR: couldn't save: " + (proc.stderr or proc.stdout).strip()[-200:]
     if proc.stdout.strip().endswith("exists"):
         return f"{person['name']} is already on the team for {request_id}."
-    return f"Added {person['name']} to {request_id} as {role}. They now appear on the Collaboration page."
+    return f"Added {person['name']} to {request_id} as {role}. They now appear on the application's page (Applications tab)."
 
 
 def remove_team_member(request_id, person_id):

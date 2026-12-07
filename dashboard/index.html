@@ -467,6 +467,7 @@ async function liveCollaboration(root, role, reqId, initialDocId=null, apps=null
 /* ---------- PI page ---------- */
 let ME=null;
 let MY_APPS=null;   // the signed-in investigator's real applications (from the API)
+const PI_COLLAB=false;   // the PI's Collaboration tab is hidden for now (guests and SPS still have it); set true to bring it back
 const pi={tab:'col',lay:'A',open:false};
 const piChat=makeChat('chat-pi','👋 Hi! How can I help you today? I can start a new application with you step by step, build your team, make a budget spreadsheet, or check requirements, CVs, formatting and deadlines.');
 const left=()=>CHECK.filter(i=>i.status!=='Done').length||null;
@@ -488,7 +489,7 @@ function renderReady(){
     drop.classList.remove('busy');input.value='';
     if(!response.ok){status.textContent=await apiError(response);return}
     pi.app=form.get('application_id');
-    status.textContent='Uploaded. You can find it on the Collaboration tab.';toast('Document uploaded');piCol();fillReady($('#ready-apps'));loadChecklist()};
+    status.textContent='Uploaded. It is saved with the application\'s documents.';toast('Document uploaded');piCol();fillReady($('#ready-apps'));loadChecklist()};
   input.onchange=e=>submit(e.target.files[0]);
   ['dragenter','dragover'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add('over')}));
   ['dragleave','drop'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.remove('over')}));
@@ -518,7 +519,7 @@ function docLinks(i){
 }
 function itemRow(i,opts={}){
   const who=i.for_whole_application?'For the application':(i.person_name||'')+(i.team_role?` (${esc(i.team_role)})`:'');
-  const meta=[opts.showWho?esc(who):'',i.page_limit?`${i.page_limit} page${i.page_limit===1?'':'s'} max`:'',i.due_at?`Due ${esc(dateOnly(i.due_at))}`:'',(!i.user_id&&opts.showWho)?'No app account yet: invite them from Collaboration':''].filter(Boolean).join(' · ');
+  const meta=[opts.showWho?esc(who):'',i.page_limit?`${i.page_limit} page${i.page_limit===1?'':'s'} max`:'',i.due_at?`Due ${esc(dateOnly(i.due_at))}`:'',(!i.user_id&&opts.showWho)?'No app account yet':''].filter(Boolean).join(' · ');
   const why=i.source_quote?`<details class="why"><summary>Why it's needed</summary><blockquote>${esc(i.source_quote)}</blockquote></details>`:'';
   const actions=i.status==='Done'
     ?`${docLinks(i)} <button class="btn small" type="button" data-undo="${i.id}">Not done yet</button>`
@@ -578,8 +579,9 @@ async function fillReady(root){
 }
 
 function drawPI(focus){
-  const items=ME?.role==='guest'?[['col','Collaboration'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines']]:[['col','Collaboration'],['apps','Applications'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines'],['ready','Ready to submit',doneN()]];
+  const items=ME?.role==='guest'?[['col','Collaboration'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines']]:[...(PI_COLLAB?[['col','Collaboration']]:[]),['apps','Applications'],['req','Requirements',left()],['forms','My forms',FORMS_OPEN||null],['dl','Deadlines'],['ready','Ready to submit',doneN()]];
   if(pi.tab==='chat')pi.tab='req';
+  if(!items.some(i=>i[0]===pi.tab))pi.tab=items[0][0];
   drawTabs($('#p-tabs'),items,pi.tab,id=>{pi.tab=id;drawPI()},id=>'pn-'+id);
   ['req','dl','ready','col','apps','forms','chat'].forEach(id=>$('#pn-'+id).hidden=id!==pi.tab);
   $('#pi-wrap').className='pi-wrap lay-'+pi.lay;
@@ -599,6 +601,7 @@ function drawPI(focus){
 function refreshPI(){drawPI()}
 const piCol=()=>{
   if(ME?.role==='guest')return liveCollaboration($('#p-col'),'Guest',ME.application_id);
+  if(!PI_COLLAB)return;
   if(MY_APPS===null)return loadMyApps().then(piCol);
   if(!MY_APPS.length){stopLive('view-pi');$('#p-col').innerHTML='<p class="mut">You have no applications yet.</p>';return}
   if(!MY_APPS.some(a=>a.id===pi.app))pi.app=MY_APPS[0].id;
@@ -774,7 +777,7 @@ async function renderTeamForms(root,appId){
      <span class="send"><button class="btn" type="button" data-review="${t.id}">${t.status==='draft'?'Review':'View'}</button>${t.status==='approved'?`<button class="btn p" type="button" data-form-send="${t.id}">Send to team</button>`:''}</span></div>`;
   root.innerHTML=`
     <h3>Team</h3>${o.team_note?`<p class="sm mut">${esc(o.team_note)}</p>`:''}
-    ${o.team.map(p=>{const got=(p.user_name&&byUser[p.user_name])||[];return `<div class="row"><span><span class="tag">${esc(p.role)}</span> <strong>${esc(p.name)}</strong><br><span class="sm mut">${esc(p.institution||'')}${p.user_id?'':' · No app account yet: invite them from Collaboration first'}</span></span>
+    ${o.team.map(p=>{const got=(p.user_name&&byUser[p.user_name])||[];return `<div class="row"><span><span class="tag">${esc(p.role)}</span> <strong>${esc(p.name)}</strong><br><span class="sm mut">${esc(p.institution||'')}${p.user_id?'':' · No app account yet'}</span></span>
       <span>${got.length?got.map(a=>`<button class="btn small" type="button" data-answers="${a.id}">${esc(a.status)}</button>`).join(' '):`<span class="sm mut">${p.user_id?'No form sent yet':'Needs an invitation'}</span>`}</span></div>`}).join('')||'<p class="mut sm">No one is on this application\'s team yet.</p>'}
     <h3>Forms for this application</h3>
     ${o.templates.map(tplRow).join('')||'<p class="mut sm">No forms yet.</p>'}

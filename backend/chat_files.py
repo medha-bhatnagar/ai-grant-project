@@ -166,7 +166,7 @@ def chat_save(user, file_id, application_id, name="", category=""):
         doc_id = store_new_document(con, user, application_id, title, (category or "Other").strip()[:80],
                                     row["name"], suffix, content, row["content_type"])
         con.execute("UPDATE chat_files SET application_id=?, document_id=? WHERE id=?", (application_id, doc_id, row["id"]))
-    return f"Saved #{row['id']} into {application_id} as '{title}' (document {doc_id}). It's on the Collaboration page."
+    return f"Saved #{row['id']} into {application_id} as '{title}' (document {doc_id}). It's now one of the application's documents."
 
 
 def chat_open(user, document_id, session_id="default"):
@@ -346,7 +346,7 @@ def chat_save_revision(user, revision_id):
                   {"version": version, "name": row["name"], "via": "assistant revision"})
         _tick_checklist(con, user, doc["application_id"], doc["id"])
     return (f"Saved as version {version} of '{doc['name']}' in {doc['application_id']}. "
-            f"The earlier version is still in its history on the Collaboration page.")
+            f"The earlier version is kept in the document's history.")
 
 
 form_builder.SERVICE.update({"chat_read": chat_read, "chat_save": chat_save, "chat_open": chat_open,
