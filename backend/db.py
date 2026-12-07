@@ -248,6 +248,25 @@ def seed_users():
                 (r["login_id"].strip().lower(), r["email"].strip().lower(), r["display_name"].strip(),
                  r["role"].strip(), int(r.get("active") or 1), now()))
 
+def seed_users_from_mariadb():
+    """Everyone in the MariaDB AFFILIATION table with a netID may sign in, as an investigator.
+    If MariaDB can't be reached, the app starts with the CSV users only."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "judge"))
+    try:
+        import judge
+        people = [p for p in judge.load_people() if p.get("login_id")]
+    except Exception as e:
+        print(f"Couldn't load users from MariaDB ({e}); using the CSV users only.", flush=True)
+        return
+    with db() as con:
+        for p in people:
+            con.execute(
+                """INSERT INTO users(login_id,email,display_name,role,active,created_at) VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(login_id) DO UPDATE SET email=excluded.email,
+                   display_name=excluded.display_name, active=1""",
+                (p["login_id"], p["email"].lower(), p["name"], "pi", 1, now()))
+    print(f"loaded {len(people)} users from MariaDB", flush=True)
 
 def find_user(*identifiers):
     """Look someone up by NetID/login name or email. Returns None if they are not on the guest list."""
