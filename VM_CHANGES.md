@@ -254,3 +254,16 @@ Details: `DOC_FILLER.md`.
 - New: `backend/institution_data.py`, `backend/fill.py` (`/api/fill`), `judge/doc_filler.py`, `forms/fill_maps/`, two real blank forms in `forms/`, three TEST FORMS and an answer key in `samples/test_forms/`, and `python -m backend.run_fill_test` (end-to-end test with the real model).
 - Changed: `backend/collaboration.py` (`store_new_document` can skip the checklist tick: drafts never complete items), `backend/main.py`, `backend/db.py`, `dashboard/index.html` and `app.css` (Fill forms panel), `judge/judge.py` (loads the `fill_document` chat tool), `agents/llms/form_builder.json` and `agents/judge.json` (the tool and one routing line).
 - To measure the model on the VM: `docker compose exec app python -m backend.run_fill_test`.
+
+## Step 16: the team's own accounts and emailing each other (branch `team-accounts`)
+
+The team's names, NetIDs and emails come from the VM's MariaDB (database `Collaborators`, table `Affiliation`),
+never from the repository (it is public). Only the NetIDs listed in `TEAM_NETIDS` are used, so nobody else in
+that table (e.g. real faculty) gets an account or can be emailed through the chat.
+
+- At startup each listed NetID becomes a **PI sign-in account** (`backend/db.py: seed_team_accounts`), shown on the demo sign-in page next to Demo PI 1 and 2.
+- The Judge's **people directory** (`judge/judge.py: load_people`) is now `people.json` (the fictional demo people, unchanged) **plus** the team accounts (`judge/team_accounts.py`, cached 5 minutes). So the chat can find a teammate and add them to a team, and forms, checklists and "Applications you're helping with" reach their account.
+- New Judge tool **`draft_custom_emails`**: "email Nina and Colin that the budget draft is ready" drafts one email per person, shows them, and sends only after a yes in the next message (`send_approved_emails`, same check as the CV emails). Only team accounts can receive these; addresses come only from MariaDB. Emails leave from the app's Gmail account (`GMAIL_SENDER`) with **Reply-To = the signed-in person**.
+- New dependency `pymysql` (judge/requirements.txt). New settings in `.env` (see `.env.example`): `TEAM_NETIDS`, `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER` (read-only user), `MYSQL_PASSWORD`, `MYSQL_DATABASE`; `compose.yaml` passes them to the container.
+- On the VM: each teammate's row must be in `Affiliation` (Name, Email, netID). Set the settings in `.env`, then `docker compose up -d --build`. The log says `loaded N team accounts from MariaDB`, or which NetIDs it couldn't find.
+- Tested: 96 backend tests (7 new, MariaDB faked) and 29 Judge tests pass. Not yet run against the real MariaDB.

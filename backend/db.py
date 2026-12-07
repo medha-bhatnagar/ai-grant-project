@@ -247,6 +247,25 @@ def seed_users():
                    display_name=excluded.display_name, role=excluded.role, active=excluded.active""",
                 (r["login_id"].strip().lower(), r["email"].strip().lower(), r["display_name"].strip(),
                  r["role"].strip(), int(r.get("active") or 1), now()))
+    seed_team_accounts()
+
+
+def seed_team_accounts():
+    """The project team's own PI accounts: the NetIDs in TEAM_NETIDS, from MariaDB's Affiliation table
+    (judge/team_accounts.py)."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "judge"))
+    import team_accounts
+    people = team_accounts.read(fresh=True)
+    with db() as con:
+        for p in people:
+            con.execute(
+                """INSERT INTO users(login_id,email,display_name,role,active,created_at) VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(login_id) DO UPDATE SET email=excluded.email,
+                   display_name=excluded.display_name, role='pi', active=1""",
+                (p["login_id"], p["email"], p["name"], "pi", 1, now()))
+    if people:
+        print(f"loaded {len(people)} team accounts from MariaDB", flush=True)
 
 
 def find_user(*identifiers):

@@ -611,14 +611,19 @@ TEAM_ROLES = ("PI", "Co-Investigator", "Collaborator")
 
 
 def load_people():
+    """The people directory: the demo people in people.json, then the project team's own accounts (the NetIDs in
+    TEAM_NETIDS, from MariaDB's Affiliation table: judge/team_accounts.py), skipping anyone already listed."""
     try:
-        return json.loads(PEOPLE_FILE.read_text(encoding="utf-8"))["people"]
+        people = json.loads(PEOPLE_FILE.read_text(encoding="utf-8"))["people"]
     except (OSError, ValueError, KeyError):
-        return []
+        people = []
+    import team_accounts
+    known = {str(p.get("login_id") or "").lower() for p in people} | {str(p.get("email") or "").lower() for p in people}
+    return people + [p for p in team_accounts.read() if p["login_id"] not in known and p["email"] not in known]
 
 
 def find_person(query):
-    """People in people.json whose name, id, email or department matches the query."""
+    """People in the directory (people.json + the team accounts) whose name, id, email or department matches."""
     q = str(query).strip().lower().replace("dr.", "").strip()
     words = [w for w in re.split(r"\s+", q) if w]
     matches = [p for p in load_people()
@@ -867,9 +872,14 @@ class Judge:
             "write the CV-request email for each person who hasn't submitted a CV and hold it for approval. "
             "Nothing is sent. Show the drafts and ask the user to approve. "
             'args: {"sender": "the signed-in user\'s name"}', self._draft_emails)
+        tools["draft_custom_emails"] = (
+            "write emails to people on the project team (the team accounts in the people directory), a different "
+            "message per person if needed, and hold them for approval. Nothing is sent. Addresses come only from "
+            "the directory. args: {\"emails\": [{\"to\": \"name or NetID\", \"subject\": str, \"body\": str}, ...]}",
+            self._draft_custom_emails)
         tools["send_approved_emails"] = (
-            "send the drafts from draft_cv_emails by email, ONLY after the user approved them in their "
-            "latest message ('yes, send them'). args: {}", self._send_emails)
+            "send the drafts from draft_cv_emails or draft_custom_emails by email, ONLY after the user approved "
+            "them in their latest message ('yes, send them'). args: {}", self._send_emails)
         # Forms: the same two steps. preview shows who would get the form; send needs a yes in a LATER message.
         self.user, self.pending_forms = None, None   # the signed-in user (set by the web app)
         tools["preview_forms_to_send"] = (
@@ -897,11 +907,53 @@ class Judge:
             "Show each draft (to, subject, and the message) and ask: 'Send these N emails? "
             "Reply yes to send.' Nothing has been sent.")})
 
+    def _draft_custom_emails(self, args):
+        """Emails to project team members, held for one approval. Only team accounts (TEAM_NETIDS) can receive
+        them, and their address always comes from MariaDB's Affiliation table, never from the AI."""
+        items = args.get("emails") or []
+        items = [items] if isinstance(items, dict) else items
+        if not items:
+            return 'ERROR: give "emails": a list of {"to", "subject", "body"}.'
+        team = [p for p in load_people() if p.get("team_account")]
+        if not team:
+            return ("ERROR: there are no team accounts to email. On the server, set TEAM_NETIDS and the MYSQL_ "
+                    "settings in .env, and make sure each NetID is in MariaDB's Affiliation table.")
+        me = self.user or {}
+        reply_to = str(me.get("email") or "").strip()
+        sender_name = str(me.get("display_name") or "").strip()
+        drafts, problems = [], []
+        for item in items:
+            to, subject, body = (str(item.get(k, "")).strip() for k in ("to", "subject", "body"))
+            if not (to and subject and body):
+                problems.append(f"{to or '(no name)'}: missing subject or message")
+                continue
+            key = to.lower().replace("dr.", "").strip()
+            words = [w for w in re.split(r"\s+", key) if w]
+            exact = [p for p in team if key in (p["login_id"], p["email"])]
+            matches = exact or [p for p in team if words and all(w in p["name"].lower() for w in words)]
+            if len(matches) != 1:
+                names = ", ".join(p["name"] for p in matches[:5])
+                problems.append(f"{to}: {'no' if not matches else len(matches)} match(es) among the team accounts"
+                                + (f" ({names})" if names else ""))
+                continue
+            person = matches[0]
+            text = body + (f"\n\nSent by {sender_name} from the Grant Application Assistant." if sender_name else "")
+            drafts.append({"to_name": person["name"], "to_email": person["email"], "subject": subject,
+                           "body": text, "reply_to": reply_to, "outlook_link": outlook_link(person["email"], subject, text)})
+        if problems:
+            self.pending = None
+            return "ERROR: nothing was drafted. Fix these first (ask the user if needed): " + "; ".join(problems)
+        self.pending = {"turn": self.turn, "drafts": drafts}
+        shown = [{"to": f"{d['to_name']} <{d['to_email']}>", "subject": d["subject"], "body": d["body"]} for d in drafts]
+        return json.dumps({"drafts": shown, "replies_go_to": reply_to or None, "next": (
+            f"Show every draft (to, subject, message) and ask: 'Send these {len(drafts)} emails? Reply yes to send.' "
+            "Nothing has been sent.")})
+
     def _send_emails(self, args):
         """The approval check is here in code, so the AI can't send without the user's yes."""
         words = user_words(self.message)
         if not self.pending:
-            return "ERROR: there are no drafts to send. Call draft_cv_emails and show them first."
+            return "ERROR: there are no drafts to send. Call draft_cv_emails or draft_custom_emails and show them first."
         if self.pending["turn"] >= self.turn:
             return "ERROR: the user hasn't seen the drafts yet. Show them and ask for approval; don't send."
         if not APPROVE.search(words) or REFUSE.search(words):
@@ -913,7 +965,8 @@ class Judge:
                 results.append(f"SKIPPED {d['to_name']}: no email address on file")
                 continue
             try:
-                sender = mailer.send(d["to_email"], d["subject"], d["body"])
+                extra = {"reply_to": d["reply_to"]} if d.get("reply_to") else {}
+                sender = mailer.send(d["to_email"], d["subject"], d["body"], **extra)
                 results.append(f"SENT to {d['to_name']} <{d['to_email']}> from {sender}")
             except mailer.MailError as e:
                 results.append(f"NOT SENT to {d['to_name']}: {e}. Instead, open it in Outlook: {d['outlook_link']}")

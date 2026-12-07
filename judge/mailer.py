@@ -30,12 +30,13 @@ class MailError(RuntimeError):
     pass
 
 
-def send(to, subject, body):
-    """Send one plain-text email. Returns the address it was sent from."""
+def send(to, subject, body, reply_to=None):
+    """Send one plain-text email. Returns the address it was sent from. reply_to: where answers go (the signed-in
+    person), since every email leaves from the one app account."""
     if not to or "@" not in to:
         raise MailError("no email address to send to")
     if os.environ.get("GMAIL_REFRESH_TOKEN", "").strip():
-        return _send_gmail(to, subject, body)
+        return _send_gmail(to, subject, body, reply_to)
     return _send_outlook(to, subject, body)
 
 
@@ -83,20 +84,22 @@ def _access_token(s):
     return token
 
 
-def build_message(sender, to, subject, body):
+def build_message(sender, to, subject, body, reply_to=None):
     """The email in the format the Gmail API expects (base64url text)."""
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = to
+    if reply_to and "@" in reply_to:
+        msg["Reply-To"] = reply_to
     msg["Subject"] = subject
     msg.set_content(body)
     return base64.urlsafe_b64encode(msg.as_bytes()).decode()
 
 
-def _send_gmail(to, subject, body):
+def _send_gmail(to, subject, body, reply_to=None):
     s = _gmail_settings()
     token = _access_token(s)
-    raw = build_message(s["GMAIL_SENDER"], to, subject, body)
+    raw = build_message(s["GMAIL_SENDER"], to, subject, body, reply_to)
     _post(SEND_URL, json.dumps({"raw": raw}).encode(),
           {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     return s["GMAIL_SENDER"]
