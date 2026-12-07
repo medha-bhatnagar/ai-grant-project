@@ -6,12 +6,14 @@ document. backend/checklist.py turns it into one checklist per person when an an
 who: "pi"           the contact PI (the application's owner) prepares it
      "each_key"     every senior/key person (PIs and Co-Investigators) provides their own
      "each_pi"      every PI provides their own (only when there is more than one PI)
+     "each_coi"     every Co-Investigator provides their own
      "outside"      every team member at another institution (subrecipient paperwork)
      "everyone"     every team member
 when: "nih"          always for NIH announcements
       "announcement" only when the announcement asks for it (the model found it, with a quote)
       "multi_pi"     only when the team has more than one PI
       "outside"      only when someone on the team is at another institution
+      "coi"          whenever the team has a Co-Investigator (any sponsor)
 match: words that, in an uploaded document's name or category, mean it is this document (ticks it off)
 """
 import re
@@ -62,6 +64,12 @@ DOCS = {
     "multi_pi_certification": {"title": "Multiple PI Certification (signed by hand)", "who": "each_pi", "when": "multi_pi",
                                "match": ["multiple pi certification", "pi certification", "certification"],
                                "about": "each PI's signed Multiple PI Certification"},
+    "coi_research_plan": {"title": "Research plan (your section)", "who": "each_coi", "when": "coi",
+                          "match": ["research plan", "research strategy", "research section"],
+                          "about": "each Co-Investigator's part of the research plan, for the PI to combine"},
+    "coi_budget": {"title": "Budget (your part)", "who": "each_coi", "when": "coi",
+                   "match": ["budget"], "not": ["justification"],
+                   "about": "each Co-Investigator's budget for their part of the work"},
     "subaward_package": {"title": "Subrecipient package (ICF form, budget, justification, scope of work, F&A rate agreement)",
                          "who": "outside", "when": "outside",
                          "match": ["icf", "subrecipient", "subaward", "scope of work", "rate agreement"],

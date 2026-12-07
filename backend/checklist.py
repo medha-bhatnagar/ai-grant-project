@@ -108,6 +108,7 @@ def build(con, user, application_id, opportunity_id, meta, documents=()):
     is_nih = meta.get("agency") == "NIH" or bool(re.match(r"(RFA|PAR|PAS|PA|NOT|OTA)-", str(opportunity_id or "")))
     pis = [p for p in people if p["role"] == "PI"]
     key_people = [p for p in people if p["role"] in ("PI", "Co-Investigator")]
+    cois = [p for p in people if p["role"] == "Co-Investigator"]
     outside = [p for p in people if _outside(p)]
     pi_due = dates(con, application_id).get("sps_internal")
     others_due = team_due(con, application_id)
@@ -116,11 +117,13 @@ def build(con, user, application_id, opportunity_id, meta, documents=()):
         d = doc_catalog.DOCS[key]
         when = d["when"]
         include = ((when == "nih" and (is_nih or key == "team_form")) or (when == "announcement" and key in found)
-                   or (when == "multi_pi" and len(pis) > 1) or (when == "outside" and outside))
+                   or (when == "multi_pi" and len(pis) > 1) or (when == "outside" and outside)
+                   or (when == "coi" and cois))
         if not include:
             continue
-        who = {"pi": [None], "each_key": key_people, "each_pi": pis, "outside": outside, "everyone": people}[d["who"]]
-        source = "announcement" if key in found else "team" if when in ("multi_pi", "outside") else "nih"
+        who = {"pi": [None], "each_key": key_people, "each_pi": pis, "outside": outside, "everyone": people,
+               "each_coi": cois}[d["who"]]
+        source = "announcement" if key in found else "team" if when in ("multi_pi", "outside", "coi") else "nih"
         quote = found.get(key, {}).get("source_quote")
         pages = found.get(key, {}).get("page_limit") or d.get("page_limit")
         if key == "research_strategy" and meta.get("research_strategy_pages"):

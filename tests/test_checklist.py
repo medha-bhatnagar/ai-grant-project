@@ -140,3 +140,20 @@ def test_sps_deadline_skips_federal_holidays():
     assert business_days_before(date(2027, 1, 22), 5) == date(2027, 1, 14)              # skips MLK Day
     assert business_days_before(date(2026, 12, 14), 5) == date(2026, 12, 7)             # no holiday in between
     assert business_days_before(date(2026, 11, 30), 5) == date(2026, 11, 20)            # skips Thanksgiving
+
+
+def test_co_investigators_get_research_plan_and_budget_uploads(pi1, pi2):
+    read_announcement(pi1)
+    by = {(i["doc_key"], i["person_name"]) for i in items(pi1)}
+    assert {("coi_research_plan", "Dr. Elena Rossi"), ("coi_budget", "Dr. Elena Rossi")} <= by      # the Co-I
+    assert not any(k in ("coi_research_plan", "coi_budget") and n != "Dr. Elena Rossi" for k, n in by)   # nobody else
+    theirs = {i["doc_key"]: i for i in pi2.get("/api/checklist/mine").json()}
+    plan = theirs["coi_research_plan"]
+    r = pi2.post(f"/api/checklist/items/{plan['id']}/upload", files={"file": ("plan.pdf", PDF_BYTES, "application/pdf")})
+    assert r.status_code == 200 and r.json()["status"] == "Done"
+    budget = theirs["coi_budget"]
+    assert budget["title"] == "Budget (your part)"
+    r = pi2.post(f"/api/checklist/items/{budget['id']}/upload", files={"file": ("budget.pdf", PDF_BYTES, "application/pdf")})
+    assert r.status_code == 200 and r.json()["status"] == "Done"
+    pi_items = {(i["doc_key"], i["person_name"]): i for i in items(pi1)}
+    assert pi_items[("budget", None)]["status"] == "To do"        # the Co-I's upload never ticks the PI's own budget
