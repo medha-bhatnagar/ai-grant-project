@@ -267,3 +267,4 @@ that table (e.g. real faculty) gets an account or can be emailed through the cha
 - New dependency `pymysql` (judge/requirements.txt). New settings in `.env` (see `.env.example`): `TEAM_NETIDS`, `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER` (read-only user), `MYSQL_PASSWORD`, `MYSQL_DATABASE`; `compose.yaml` passes them to the container.
 - On the VM: each teammate's row must be in `Affiliation` (Name, Email, netID). Set the settings in `.env`, then `docker compose up -d --build`. The log says `loaded N team accounts from MariaDB`, or which NetIDs it couldn't find.
 - Tested: 96 backend tests (7 new, MariaDB faked) and 29 Judge tests pass. Not yet run against the real MariaDB.
+- Past grants: `agents/settings.json` `library_db` is now `grant_rag` (the VM's `team44_shc22039_demo` no longer exists; `grant_rag.past_submissions` has the chunks). `LIBRARY_DB` / `LIBRARY_COLLECTION` in `.env` override it.

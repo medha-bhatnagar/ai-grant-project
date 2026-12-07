@@ -2,7 +2,7 @@
   "ollama_url": "http://localhost:11434",
   "mongo_url": "mongodb://localhost:27017",
   "mongo_db": "grants",
-  "library_db": "team44_shc22039_demo",
+  "library_db": "grant_rag",
   "library_collection": "past_submissions",
   "_library_note": "The team's library of past grant applications (chunks made by the team's uploader). Read only: the Judge never writes there. Override with LIBRARY_DB / LIBRARY_COLLECTION.",
   "email_test_to": "colin.wilour@uconn.edu",

@@ -32,6 +32,8 @@ services:
       GUEST_CODE_MINUTES: ${GUEST_CODE_MINUTES:-10}
       MONGO_DB: ${MONGO_DB:-grants}                          # the Judge's own database; never grant_rag
       MONGO_URL: ${MONGO_URL:-}                              # optional: a database address with a password
+      LIBRARY_DB: ${LIBRARY_DB:-}                            # past grants (default: agents/settings.json)
+      LIBRARY_COLLECTION: ${LIBRARY_COLLECTION:-}
       TEAM_NETIDS: ${TEAM_NETIDS:-}                          # the team's own accounts (judge/team_accounts.py)
       MYSQL_HOST: ${MYSQL_HOST:-127.0.0.1}                   # MariaDB, read only: Collaborators.Affiliation
       MYSQL_PORT: ${MYSQL_PORT:-3306}
